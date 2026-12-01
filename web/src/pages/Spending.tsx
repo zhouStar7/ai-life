@@ -4,11 +4,17 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { monthExpenses, percentChange, reportMonth, share, yuan } from '../format';
 import { isMonth, spendingSummary } from '../../../shared/spending';
 import { localDate, useLocalDate } from '../localDate';
-import { TAG_COLOR } from '../seed';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { useStore } from '../store';
 import { SPEND_TAGS, type BillDraft, type BillImportReceipt, type Expense, type SpendTag } from '../types';
 import { Empty, Field, Modal, Progress } from '../components/ui';
+
+const TAG_COLOR: Record<SpendTag, string> = {
+  衣: 'var(--tag-cloth)',
+  食: 'var(--tag-food)',
+  住: 'var(--tag-home)',
+  行: 'var(--tag-travel)',
+};
 
 export function SpendingPage() {
   const store = useStore();
@@ -340,7 +346,7 @@ function ImportModal({
 
 function donut(parts: { color: string; value: number }[]) {
   const total = parts.reduce((sum, part) => sum + part.value, 0);
-  if (total <= 0) return 'conic-gradient(#e2e8f0 0 100%)';
+  if (total <= 0) return 'var(--bg-inner)';
   let cursor = 0;
   const stops = parts.map((part) => {
     const start = cursor;

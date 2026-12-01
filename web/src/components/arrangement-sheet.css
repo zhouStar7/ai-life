@@ -1,0 +1,28 @@
+.arrangement-sheet .modal-backdrop {
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+
+.arrangement-sheet .modal {
+  width: min(600px, 100%);
+  max-height: 100dvh;
+  height: 100dvh;
+  border-radius: 20px 0 0 20px;
+  padding: 24px 24px calc(24px + env(safe-area-inset-bottom));
+  animation: arrangement-sheet-enter 200ms ease-out;
+}
+
+@keyframes arrangement-sheet-enter {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrangement-sheet .modal { animation: none; }
+}
+
+@media (max-width: 600px) {
+  .arrangement-sheet .modal { border-radius: 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); }
+}

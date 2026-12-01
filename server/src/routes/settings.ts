@@ -1,11 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { DEFAULT_HA_BASE } from '../adapters/home-assistant.js';
-import { checkCapability, discoverModels } from '../adapters/model.js';
+import { checkCapability, discoverModels, ModelError } from '../adapters/model.js';
 import { modelEndpoint } from '../../../shared/modelEndpoint.js';
 import { readWeather, weatherCities } from '../adapters/weather.js';
 import { readSnapshot } from '../snapshot.js';
 import { currentMemberId } from '../requestContext.js';
+
+function sameModelEndpoint(left: string, right: string) {
+  if (left === right) return true;
+  try { return modelEndpoint(left).apiBase === modelEndpoint(right).apiBase; } catch { return false; }
+}
 
 export function registerSettings(app: Hono, db: PrismaClient) {
   app.put('/api/notices', async (c) => {
@@ -33,7 +38,7 @@ export function registerSettings(app: Hono, db: PrismaClient) {
       data: {
         modelBase: baseUrl,
         modelName: typeof body.model === 'string' ? body.model.trim() : current.modelName,
-        modelKey: baseUrl && typeof body.apiKey === 'string' && body.apiKey ? body.apiKey : baseUrl === current.modelBase ? current.modelKey : '',
+        modelKey: baseUrl && typeof body.apiKey === 'string' && body.apiKey ? body.apiKey : sameModelEndpoint(baseUrl, current.modelBase) ? current.modelKey : '',
       },
     });
     return c.json({ snapshot: await readSnapshot(db) });
@@ -50,16 +55,19 @@ export function registerSettings(app: Hono, db: PrismaClient) {
     const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : profile.modelBase;
     try { modelEndpoint(baseUrl); } catch { return c.json({ error: '请填写有效的模型接口地址' }, 400); }
     const model = typeof body.model === 'string' ? body.model.trim() : profile.modelName;
-    const apiKey = typeof body.apiKey === 'string' && body.apiKey ? body.apiKey : baseUrl === profile.modelBase ? profile.modelKey : '';
+    const apiKey = typeof body.apiKey === 'string' && body.apiKey ? body.apiKey : sameModelEndpoint(baseUrl, profile.modelBase) ? profile.modelKey : '';
     const config = { baseUrl, model, apiKey };
     try {
-      if (capability === 'list') return c.json({ models: await discoverModels(config) });
+      if (capability === 'list') {
+        const entries = await discoverModels(config);
+        return c.json({ models: entries.map(entry => entry.id), entries });
+      }
       if (!model) return c.json({ error: '请选择或填写模型名称' }, 400);
       await checkCapability(config, capability);
       return c.json({ model, capability });
     } catch (error) {
-      const detail = error instanceof Error && error.name === 'TimeoutError' ? '连接超时，请检查服务后重试' : '未收到预期的测试结果，请检查接口地址、凭据和模型能力';
-      return c.json({ error: detail }, 502);
+      if (error instanceof ModelError) return c.json({ error: error.message, code: error.code, upstreamStatus: error.upstreamStatus }, 502);
+      throw error;
     }
   });
 

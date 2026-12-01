@@ -41,10 +41,10 @@ export function mutationKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit, timeoutMs = 35_000): Promise<T> {
   const protectedRequest = !publicAuth.has(path);
   const session = sessionAbort.signal;
-  const timeout = AbortSignal.timeout(35_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = AbortSignal.any([session, timeout, ...(init?.signal ? [init.signal] : [])]);
   const headers = new Headers(init?.headers);
   headers.set('content-type', 'application/json');
@@ -77,10 +77,17 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export type ArrangementPlan = { key: string; title: string; lines: string[]; href: string; actions: unknown[]; adopted: boolean };
+export type ArrangementRecord = ArrangementPlan & { id: string; date: string; request: string; at: string };
+
 export function arrange(text: string, signal?: AbortSignal) {
-  return api<{ key: string; title: string; lines: string[]; href: string; actions: unknown[]; adopted: boolean }>('/api/agent/arrange', {
+  return api<ArrangementPlan & { id: string }>('/api/agent/arrange', {
     method: 'POST',
     signal,
     body: JSON.stringify({ text }),
-  });
+  }, 70_000);
+}
+
+export function listArrangements(signal?: AbortSignal) {
+  return api<{ items: ArrangementRecord[] }>('/api/agent/arrangements?limit=8', { signal });
 }

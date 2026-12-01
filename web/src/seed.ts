@@ -170,10 +170,3 @@ export const PAST_TREND = [
   { label: '7月', amount: 8120 },
   { label: '8月', amount: 6480 },
 ];
-
-export const TAG_COLOR: Record<string, string> = {
-  衣: '#0D9488',
-  食: '#D97706',
-  住: '#2563EB',
-  行: '#7C3AED',
-};

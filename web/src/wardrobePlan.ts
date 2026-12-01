@@ -11,7 +11,7 @@ export function blankDraft(): ClothingDraft {
   return { name: '', category: '上衣', season: '四季', color: '', occasion: '通勤' };
 }
 
-export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolean, weatherLabel: string) {
+export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolean, weatherLabel: string, avoid: string[] = []) {
   const temp = weatherOn ? temperature(weatherLabel) : null;
   const wantCoat = weatherOn && ((temp !== null && temp < 18) || /雨|冷|降温/.test(weatherLabel));
   const tops = ranked(items.filter((item) => item.category === '上衣'), temp, weatherOn);
@@ -33,7 +33,10 @@ export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolea
     combos.push([...items].sort(byWear).slice(0, 3));
   }
   combos.sort((a, b) => sumWears(a) - sumWears(b) || idsOf(a).localeCompare(idsOf(b)));
-  const picked = combos.length > 0 ? combos[mod(index, combos.length)] : [];
+  const offset = combos.length > 0 ? mod(index, combos.length) : 0;
+  const first = combos[offset] ?? [];
+  const repeats = avoid.length === first.length && first.every(({ id }) => avoid.includes(id));
+  const picked = repeats && combos.length > 1 ? combos[(offset + 1) % combos.length] : first;
   const unworn = picked.filter((item) => item.wears <= LOW_WEAR);
   const reason = [
     weatherOn ? (weatherLabel.trim() || '按当前天气来配') : '没拿到天气，按当前衣橱来配',

@@ -1,9 +1,14 @@
-import { useRef, useState } from 'react';
-import { uid } from '../format';
+import { useEffect, useId, useRef, useState } from 'react';
+import { modelDestination } from '../../../shared/modelEndpoint';
+import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, type TaobaoProduct } from '../../../shared/taobaoImport';
+import { uid, yuan } from '../format';
+import { taobaoBookmark } from '../taobaoBookmark';
+import type { ImportDraft } from '../wardrobeImport';
 import { useStore } from '../store';
 import { CATEGORIES, type ClothingDraft, type WardrobeCategory, type WardrobeItem } from '../types';
 import { coverFromFile } from '../wardrobePhotos';
 import { blankDraft, similarItems } from '../wardrobePlan';
+import { Icon } from './Icon';
 import { Field, Modal } from './ui';
 
 type EntryDraft = Omit<ClothingDraft, 'price'> & { price: string };
@@ -33,6 +38,8 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
   disabled: boolean;
   autoFocus?: boolean;
 }) {
+  const priceErrorId = useId();
+  const invalidPrice = !validPrice(draft.price);
   return (
     <div className="form-grid">
       <Field label="名称" wide><input autoFocus={autoFocus} required disabled={disabled} value={draft.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
@@ -45,26 +52,50 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
       <Field label="季节"><input value={draft.season} disabled={disabled} onChange={(event) => onChange({ season: event.target.value })} /></Field>
       <Field label="场合 / 风格"><input value={draft.occasion} disabled={disabled} onChange={(event) => onChange({ occasion: event.target.value })} /></Field>
       <Field label="购入价格（元，选填）" wide>
-        <input inputMode="decimal" placeholder="例如 199.00" value={draft.price} disabled={disabled} aria-invalid={!validPrice(draft.price)} onChange={(event) => onChange({ price: event.target.value.trim() })} />
-        {!validPrice(draft.price) ? <span className="entry-error">请输入非负金额，最多两位小数。</span> : null}
+        <input inputMode="decimal" placeholder="例如 199.00" value={draft.price} disabled={disabled} aria-invalid={invalidPrice} aria-describedby={invalidPrice ? priceErrorId : undefined} onChange={(event) => onChange({ price: event.target.value.trim() })} />
+        {invalidPrice && <span id={priceErrorId} className="entry-error">请输入非负金额，最多两位小数。</span>}
       </Field>
     </div>
   );
 }
 
-export function ItemModal({ initial, onClose }: { initial: WardrobeItem | ClothingDraft | 'new'; onClose: () => void }) {
+export function ItemModal({ initial, onClose, onAdded, onRemove }: {
+  initial: WardrobeItem | ClothingDraft | 'new';
+  onClose: () => void;
+  onAdded?: () => void;
+  onRemove?: () => void;
+}) {
   const store = useStore();
   const editing = typeof initial === 'object' && 'id' in initial ? initial : null;
   const fromPhoto = initial !== 'new' && !editing;
+  const [view, setView] = useState<'detail' | 'edit' | 'remove'>(editing ? 'detail' : 'edit');
   const [draft, setDraft] = useState(() => entryDraft(initial === 'new' ? blankDraft() : initial));
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [failedCover, setFailedCover] = useState<string>();
   const photo = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const visitedDetail = useRef(false);
   const busy = reading || store.saving;
-  const similar = similarItems(store.items, draft, editing?.id);
+  const similar = view === 'edit' ? similarItems(store.items, draft, editing?.id) : [];
+  const title = editing
+    ? { detail: '单品详情', edit: '编辑单品', remove: '删除单品' }[view]
+    : fromPhoto ? '确认入库' : '添加单品';
+
+  useEffect(() => {
+    if (view !== 'detail') return;
+    if (visitedDetail.current) editButton.current?.focus();
+    visitedDetail.current = true;
+  }, [view]);
 
   function patch(next: Partial<EntryDraft>) {
     setDraft((current) => ({ ...current, ...next }));
+  }
+
+  function startEditing(item: WardrobeItem) {
+    setDraft(entryDraft(item));
+    setPhotoError('');
+    setView('edit');
   }
 
   async function selectPhoto(file?: File) {
@@ -84,106 +115,303 @@ export function ItemModal({ initial, onClose }: { initial: WardrobeItem | Clothi
   async function save() {
     if (busy || !draft.name.trim() || !draft.color.trim() || !validPrice(draft.price)) return;
     const payload = itemPayload(draft);
-    if (editing ? await store.updateItem({ ...editing, ...payload }) : await store.addItem(payload)) onClose();
+    if (editing) {
+      if (await store.updateItem({ ...editing, ...payload })) setView('detail');
+    } else if (await store.addItem(payload)) {
+      onAdded?.();
+      onClose();
+    }
+  }
+
+  async function remove() {
+    if (!editing || busy) return;
+    if (await store.removeItem(editing.id)) (onRemove ?? onClose)();
+  }
+
+  function cancel() {
+    if (busy) return;
+    if (editing) setView('detail');
+    else onClose();
   }
 
   return (
-    <Modal title={editing ? '编辑单品' : fromPhoto ? '确认入库' : '添加单品'} onClose={() => { if (!busy) onClose(); }}>
-      {fromPhoto ? <p className="muted">{initial.name ? '核对识别结果后入库。' : '照片已保留，请手动填写名称和颜色。'}</p> : null}
-      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <div className="entry-cover-picker">
-          <input ref={photo} hidden type="file" accept="image/*" onChange={(event) => { void selectPhoto(event.target.files?.[0]); }} />
-          <button type="button" className="entry-cover-button" disabled={busy} onClick={() => photo.current?.click()} aria-label={draft.cover ? '更换单品照片' : '添加单品照片'}>
-            {draft.cover ? <img src={draft.cover} alt="单品照片" /> : <span aria-hidden="true">＋</span>}
-          </button>
-          <div>
-            <strong>{reading ? '处理照片中…' : draft.cover ? '点照片可以更换' : '单品照片（选填）'}</strong>
-            {draft.cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => patch({ cover: '' })}>移除照片</button> : null}
-            {photoError ? <p role="alert" className="entry-error">{photoError}</p> : null}
+    <div className="wardrobe-item-sheet">
+      <Modal title={title} onClose={() => { if (!busy) onClose(); }}>
+        {editing && view === 'detail' && (
+          <div className="wardrobe-detail">
+            <div className="wardrobe-detail-image" aria-hidden="true">
+              {editing.cover && editing.cover !== failedCover ? (
+                <img src={editing.cover} alt="" onError={() => setFailedCover(editing.cover)} />
+              ) : <Icon name="wardrobe" />}
+            </div>
+            <h3>{editing.name}</h3>
+            <dl>
+              <div><dt>分类</dt><dd>{editing.category}</dd></div>
+              <div><dt>颜色</dt><dd>{editing.color}</dd></div>
+              <div><dt>季节</dt><dd>{editing.season}</dd></div>
+              <div><dt>场合 / 风格</dt><dd>{editing.occasion}</dd></div>
+              <div><dt>穿着次数</dt><dd>{editing.wears} 次</dd></div>
+              <div><dt>添加日期</dt><dd>{editing.createdAt.slice(0, 10)}</dd></div>
+              {editing.price != null && <div><dt>购入价格</dt><dd>{yuan(editing.price)}</dd></div>}
+            </dl>
+            <div className="modal-actions wardrobe-detail-actions">
+              <button type="button" className="btn danger" onClick={() => setView('remove')}>删除单品</button>
+              <button type="button" className="btn" ref={editButton} onClick={() => startEditing(editing)}>编辑单品</button>
+            </div>
           </div>
-        </div>
-        <EntryFields draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
-        {similar.length > 0 ? <p className="note" style={{ marginTop: 12 }}>衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p> : null}
-        <div className="modal-actions">
-          <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>取消</button>
-          <button type="submit" className="btn" disabled={busy || !validPrice(draft.price)}>{store.saving ? '保存中…' : fromPhoto ? '确认入库' : '保存'}</button>
-        </div>
-      </form>
-    </Modal>
+        )}
+        {editing && view === 'remove' && (
+          <>
+            <p>从衣橱移除「{editing.name}」？包含它的穿搭会缺少这件单品。</p>
+            <div className="modal-actions">
+              <button type="button" className="btn-ghost" autoFocus onClick={cancel}>取消</button>
+              <button type="button" className="btn danger" onClick={() => { void remove(); }}>确认删除</button>
+            </div>
+          </>
+        )}
+        {view === 'edit' && (
+          <>
+            {fromPhoto && <p className="muted">{initial.name ? '核对识别结果后入库。' : '照片已保留，请手动填写名称和颜色。'}</p>}
+            <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+              <div className="entry-cover-picker">
+                <input ref={photo} hidden type="file" accept="image/*" onChange={(event) => { void selectPhoto(event.target.files?.[0]); }} />
+                <button type="button" className="entry-cover-button" disabled={busy} onClick={() => photo.current?.click()} aria-label={draft.cover ? '更换单品照片' : '添加单品照片'}>
+                  {draft.cover ? <img src={draft.cover} alt="单品照片" /> : <Icon name="plus" />}
+                </button>
+                <div>
+                  <strong>{reading ? '处理照片中…' : draft.cover ? '点照片可以更换' : '单品照片（选填）'}</strong>
+                  {draft.cover && <button type="button" className="btn-text small" disabled={busy} onClick={() => patch({ cover: '' })}>移除照片</button>}
+                  {photoError && <p role="alert" className="entry-error">{photoError}</p>}
+                </div>
+              </div>
+              <EntryFields draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
+              {similar.length > 0 && <p className="note" style={{ marginTop: 12 }}>衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p>}
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={cancel} disabled={busy}>取消</button>
+                <button type="submit" className="btn" disabled={busy || !validPrice(draft.price)}>{store.saving ? '保存中…' : fromPhoto ? '确认入库' : '保存'}</button>
+              </div>
+            </form>
+          </>
+        )}
+      </Modal>
+    </div>
   );
 }
 
-function batchRow(draft: ClothingDraft) {
-  return { key: uid('draft'), draft: entryDraft(draft) };
+function batchRow({ displayPrice, ...draft }: ImportDraft) {
+  return { key: uid('draft'), draft: entryDraft(draft), displayPrice };
 }
 
-export function BatchModal({ initial, onClose }: { initial: ClothingDraft[]; onClose: () => void }) {
+export function BatchModal({ initial, note, onClose, onAdded }: {
+  initial: ImportDraft[]; note?: string; onClose: () => void; onAdded?: () => void;
+}) {
   const store = useStore();
   const [rows, setRows] = useState(() => initial.map(batchRow));
+  const [reading, setReading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const busy = reading || store.saving;
   const ready = rows.length > 0 && rows.every(({ draft }) => draft.name.trim() && draft.color.trim() && validPrice(draft.price));
 
   function patch(key: string, next: Partial<EntryDraft>) {
     setRows((current) => current.map((row) => row.key === key ? { ...row, draft: { ...row.draft, ...next } } : row));
   }
 
+  async function selectCover(key: string, file?: File) {
+    if (busy || !file) return;
+    setReading(true);
+    setPhotoError('');
+    try {
+      patch(key, { cover: await coverFromFile(file) });
+    } catch {
+      setPhotoError('照片读取失败，请重新选择 JPG、PNG 或 WebP 图片。');
+    } finally {
+      setReading(false);
+    }
+  }
+
   async function save() {
-    if (ready && !store.saving && await store.addItems(rows.map(({ draft }) => itemPayload(draft)))) onClose();
+    if (ready && !busy && await store.addItems(rows.map(({ draft }) => itemPayload(draft)))) {
+      onAdded?.();
+      onClose();
+    }
   }
 
   return (
-    <Modal title="批量入库" onClose={() => { if (!store.saving) onClose(); }}>
+    <Modal title="批量入库" onClose={() => { if (!busy) onClose(); }}>
       <p className="muted">逐件核对名称、颜色和价格后一起入库。</p>
+      {note ? <p className="note" role="status">{note}</p> : null}
+      {photoError ? <p className="entry-error" role="alert">{photoError}</p> : null}
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        {rows.map(({ key, draft }, index) => {
+        {rows.map(({ key, draft, displayPrice }, index) => {
           const similar = similarItems(store.items, draft);
           return (
-            <div className="stack" key={key} style={{ marginTop: 12 }}>
-              {draft.cover ? <img src={draft.cover} className="batch-cover" alt={`第 ${index + 1} 件单品照片`} /> : null}
-              <EntryFields draft={draft} onChange={(next) => patch(key, next)} disabled={store.saving} />
+            <fieldset className="stack wardrobe-batch-row" key={key}>
+              <legend>第 {index + 1} 件单品</legend>
+              <div className="row-actions">
+                {draft.cover ? <img src={draft.cover} className="batch-cover" alt={`第 ${index + 1} 件单品照片`} /> : null}
+                <Field label={draft.cover ? '更换照片' : '添加照片（选填）'}>
+                  <input type="file" accept="image/*" disabled={busy} onChange={(event) => {
+                    void selectCover(key, event.target.files?.[0]);
+                    event.target.value = '';
+                  }} />
+                </Field>
+                {draft.cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => patch(key, { cover: '' })}>移除照片</button> : null}
+              </div>
+              {displayPrice != null ? <p className="muted">页面参考价 {yuan(displayPrice)}</p> : null}
+              <EntryFields draft={draft} onChange={(next) => patch(key, next)} disabled={busy} />
               {similar.length > 0 ? <p className="note">衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p> : null}
-              <button type="button" className="btn-text small" disabled={store.saving} onClick={() => setRows((current) => current.filter((row) => row.key !== key))}>去掉这件</button>
-            </div>
+              <button type="button" className="btn-text small" disabled={busy} onClick={() => setRows((current) => current.filter((row) => row.key !== key))}>去掉这件</button>
+            </fieldset>
           );
         })}
-        <button type="button" className="btn-ghost small" style={{ marginTop: 12 }} disabled={store.saving} onClick={() => setRows((current) => [...current, batchRow(blankDraft())])}>添加一件</button>
+        <button type="button" className="btn-ghost small" style={{ marginTop: 12 }} disabled={busy} onClick={() => setRows((current) => [...current, batchRow(blankDraft())])}>添加一件</button>
         <div className="modal-actions">
-          <button type="button" className="btn-ghost" disabled={store.saving} onClick={onClose}>取消</button>
-          <button type="submit" className="btn" disabled={!ready || store.saving}>{store.saving ? '入库中…' : '确认入库'}</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>取消</button>
+          <button type="submit" className="btn" disabled={!ready || busy}>{store.saving ? '入库中…' : '确认入库'}</button>
         </div>
       </form>
     </Modal>
   );
 }
 
-export function OrderModal({ onClose, onDrafts }: { onClose: () => void; onDrafts: (rows: ClothingDraft[]) => void }) {
+function BookmarkSetup() {
+  const [script] = useState(() => taobaoBookmark(window.location.origin));
+  const link = useRef<HTMLAnchorElement>(null);
+  const code = useRef<HTMLTextAreaElement>(null);
+  const manual = useRef<HTMLDetailsElement>(null);
+  const [copyStatus, setCopyStatus] = useState('');
+
+  useEffect(() => {
+    link.current?.setAttribute('href', script);
+  }, [script]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(script);
+      setCopyStatus('已复制收藏夹书签地址。');
+    } catch {
+      if (manual.current) manual.current.open = true;
+      code.current?.focus();
+      code.current?.select();
+      setCopyStatus('已选中地址，请手动复制。');
+    }
+  }
+
+  return (
+    <details className="modal-disclosure">
+      <summary>设置淘宝收藏夹书签</summary>
+      <div className="modal-disclosure-content">
+        <p className="muted">把「导入到衣橱」拖到桌面浏览器的书签栏。打开淘宝或天猫商品页，或淘宝「已买到的宝贝」，再点击书签。</p>
+        <div className="row-actions">
+          <a ref={link} className="btn-ghost small" draggable onClick={(event) => { event.preventDefault(); setCopyStatus('请拖到书签栏，或复制地址手动新建书签。'); }}>导入到衣橱</a>
+          <button type="button" className="btn-ghost small" onClick={() => { void copy(); }}>复制书签地址</button>
+        </div>
+        <details ref={manual} className="modal-disclosure">
+          <summary>手动新建书签</summary>
+          <div className="modal-disclosure-content">
+            <p className="muted">新建一个书签，把下方内容完整粘贴到网址栏中。</p>
+            <Field label="书签地址"><textarea ref={code} readOnly rows={2} value={script} /></Field>
+          </div>
+        </details>
+        {copyStatus ? <p className="note" role="status">{copyStatus}</p> : null}
+      </div>
+    </details>
+  );
+}
+
+export function OrderModal({ products, onClose, onDrafts }: {
+  products?: TaobaoProduct[];
+  onClose: () => void;
+  onDrafts: (rows: ImportDraft[], note: string) => void;
+}) {
   const store = useStore();
   const [text, setText] = useState('');
+  const [cover, setCover] = useState('');
+  const [useModel, setUseModel] = useState(false);
   const [reading, setReading] = useState(false);
-  const [empty, setEmpty] = useState(false);
+  const [readingPhoto, setReadingPhoto] = useState(false);
+  const [message, setMessage] = useState('');
+  const photo = useRef<HTMLInputElement>(null);
+  const busy = reading || readingPhoto;
+  const ready = Boolean(products?.length || text.trim() || cover);
+
+  async function selectPhoto(file?: File) {
+    if (busy || !file) return;
+    setReadingPhoto(true);
+    setMessage('');
+    try {
+      setCover(await coverFromFile(file));
+    } catch {
+      setMessage('照片读取失败，请重试或选择 JPG、PNG 或 WebP 图片。');
+    } finally {
+      setReadingPhoto(false);
+      if (photo.current) photo.current.value = '';
+    }
+  }
 
   async function read() {
-    if (reading || !text.trim()) return;
+    if (busy || !ready) return;
     setReading(true);
+    setMessage('');
     try {
-      const drafts = await store.draftFromOrder(text);
-      if (drafts.length) onDrafts(drafts);
-      else setEmpty(true);
+      const result = products || text.trim() ? await store.draftFromOrder(products ?? text, useModel) : null;
+      const drafts = result?.drafts ?? [];
+      const notes = [];
+      if (result?.unreadLinks) notes.push(`${result.unreadLinks} 条链接未能读取，可复制淘宝分享文案或从商品页用书签导入。`);
+      if (result?.missingCovers) notes.push(`${result.missingCovers} 张商品图未能下载，可在草稿里补图。`);
+      if (cover) {
+        if (drafts.length) drafts[0] = { ...drafts[0], cover };
+        else drafts.push({ ...blankDraft(), cover });
+      }
+      if (drafts.length) onDrafts(drafts, notes.join(''));
+      else setMessage(notes.join('') || '没有读出衣物。请补充商品名称，例如白色衬衫，或添加一张照片。');
     } finally {
       setReading(false);
     }
   }
 
   return (
-    <Modal title="粘贴订单" onClose={() => { if (!reading) onClose(); }}>
-      <p className="muted">每行粘贴一件商品，可带 ¥ 或 ￥ 价格。</p>
-      <form onSubmit={(event) => { event.preventDefault(); void read(); }}>
-        <Field label="订单商品">
-          <textarea autoFocus disabled={reading} value={text} onChange={(event) => { setText(event.target.value); setEmpty(false); }} rows={6} placeholder={'白色牛津衬衫 ¥199\n深蓝直筒牛仔裤 ¥259.90'} style={{ width: '100%' }} />
-        </Field>
-        {empty ? <p className="note" role="alert">没有读出衣物。写上衬衫、裤子、裙子、外套或鞋包后再试。</p> : null}
+    <Modal title={products ? '淘宝书签导入' : '粘贴订单'} onClose={() => { if (!busy) onClose(); }}>
+      {products ? <p className="muted">从淘宝页面读到 {products.length} 件商品。生成草稿后逐件核对。</p> : (
+        <p className="muted">可粘贴淘宝或天猫商品链接、分享文案，或每行一件订单商品（可附 ¥ 价格）。每次最多 {MAX_TAOBAO_ROWS} 件。</p>
+      )}
+      <form className="wardrobe-order-form" onSubmit={(event) => { event.preventDefault(); void read(); }} onPaste={(event) => {
+        const image = Array.from(event.clipboardData.files).find(({ type }) => type.startsWith('image/'));
+        if (image) { event.preventDefault(); void selectPhoto(image); }
+      }}>
+        {products ? <ul>{products.map(({ title, variant }, index) => <li key={index}>{title}{variant ? ` · ${variant}` : ''}</li>)}</ul> : (
+          <Field label="订单商品">
+            <textarea autoFocus disabled={busy} value={text} maxLength={MAX_TAOBAO_TEXT} onChange={(event) => { setText(event.target.value); setMessage(''); }} rows={5} placeholder={'粘贴链接、淘宝分享文案或订单商品\n白色牛津衬衫 ¥199'} />
+          </Field>
+        )}
+        <div className="wardrobe-order-photo">
+          <div className="row-actions">
+            {cover ? <img src={cover} className="batch-cover" alt="待导入照片" /> : null}
+            <div>
+              <strong>封面照片（选填）</strong>
+              <p className="muted">可直接粘贴图片，用作第一件单品的封面。</p>
+            </div>
+          </div>
+          <div className="row-actions">
+            <input ref={photo} type="file" accept="image/*" hidden onChange={(event) => { void selectPhoto(event.target.files?.[0]); }} />
+            <button type="button" className="btn-ghost small" disabled={busy} onClick={() => photo.current?.click()}>{readingPhoto ? '处理照片中…' : cover ? '更换照片' : '选择照片'}</button>
+            {cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => setCover('')}>移除照片</button> : null}
+          </div>
+        </div>
+        {!products && store.source === 'api' && store.model.baseUrl ? (
+          <label className="modal-check">
+            <input type="checkbox" disabled={busy} checked={useModel} onChange={(event) => setUseModel(event.target.checked)} />
+            <span>
+              <strong>用模型补全分类等信息</strong>
+              <small className="muted">仅发送提取出的商品名称至{modelDestination(store.model.baseUrl)}</small>
+            </span>
+          </label>
+        ) : null}
+        {message ? <p className="note" role="alert">{message}</p> : null}
+        {!products ? <BookmarkSetup /> : null}
         <div className="modal-actions">
-          <button type="button" className="btn-ghost" disabled={reading} onClick={onClose}>取消</button>
-          <button type="submit" className="btn" disabled={reading || !text.trim()}>{reading ? '读取中…' : '生成草稿'}</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>取消</button>
+          <button type="submit" className="btn" disabled={busy || !ready}>{reading ? '读取中…' : '生成草稿'}</button>
         </div>
       </form>
     </Modal>

@@ -6,9 +6,10 @@ export function modelEndpoint(value: string) {
     throw new Error('invalid_model_address');
   }
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
-  const path = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-  const ollama = loopback && url.port === '11434' && (!path || path === '/v1');
-  return { origin: url.origin, loopback, ollama, apiBase: url.origin + (ollama ? '/v1' : path) };
+  const path = url.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|models)$/, '');
+  const ollama = loopback && url.port === '11434' && (!path || path === '/v1' || path === '/api/tags');
+  const apiBase = url.origin + (ollama ? '/v1' : path);
+  return { origin: url.origin, loopback, ollama, apiBase, fallbackBase: apiBase === url.origin ? `${url.origin}/v1` : undefined };
 }
 
 export function modelDestination(baseUrl: string) {

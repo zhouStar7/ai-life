@@ -74,7 +74,7 @@ export function HomePage() {
                       <h3>{device.name}</h3>
                       <p className="muted">{device.room}</p>
                     </div>
-                    <button type="button" className={device.on ? 'switch on' : 'switch'} disabled={device.offline} aria-label={`${device.on ? '关闭' : '打开'}${device.name}`} onClick={() => store.toggleDevice(device.id)}>
+                    <button type="button" role="switch" aria-checked={device.on} className={device.on ? 'switch on' : 'switch'} disabled={device.offline} aria-label={device.name} onClick={() => store.toggleDevice(device.id)}>
                       <i />
                     </button>
                   </header>

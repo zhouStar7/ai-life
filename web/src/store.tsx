@@ -6,7 +6,9 @@ import { localDate } from './localDate';
 import { estimateMeal as estimateMealText, pickRecipe, type MealDraft } from './dietPlan';
 import { HomeConfirmation, type HomePreview, type HomeResult } from './components/HomeConfirmation';
 import { uid } from './format';
-import { draftsFromOrder, planOutfit } from './wardrobePlan';
+import { planOutfit } from './wardrobePlan';
+import { localOrderPreview, type ImportPreview } from './wardrobeImport';
+import type { TaobaoProduct } from '../../shared/taobaoImport';
 import {
   SEED_ALERTS,
   SEED_BUDGETS,
@@ -77,7 +79,7 @@ interface StoreValue {
   addItem: (input: Omit<WardrobeItem, 'id' | 'wears' | 'createdAt'>) => Promise<boolean>;
   addItems: (inputs: ClothingDraft[]) => Promise<boolean>;
   recognizeClothing: (image: string) => Promise<ClothingDraft | 'manual' | null>;
-  draftFromOrder: (text: string) => Promise<ClothingDraft[]>;
+  draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
   updateItem: (item: WardrobeItem) => Promise<boolean>;
   removeItem: (id: string) => Promise<boolean>;
   toggleFavorite: (id: string) => Promise<boolean>;
@@ -115,7 +117,7 @@ interface StoreValue {
   adoptFilterTip: () => Promise<boolean>;
   executeCrossPlan: () => Promise<boolean>;
   markTip: (id: string) => Promise<boolean>;
-  adoptActions: (actions: unknown[], key?: string) => Promise<boolean>;
+  adoptActions: (actions: unknown[], key?: string, arrangementId?: string) => Promise<boolean>;
   setModel: (input: { baseUrl: string; model: string; apiKey: string }) => Promise<boolean>;
   setHome: (input: { baseUrl: string; token: string }) => Promise<boolean>;
   syncHome: () => Promise<boolean>;
@@ -322,7 +324,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     }
   }
 
-  type WriteResponse = { snapshot: RemoteSnapshot; imported?: number; receipt?: BillImportReceipt; reviewRows?: BillDraft[]; duplicate?: boolean; error?: string; scene?: HomeResult; chain?: TripChain };
+  type WriteResponse = { snapshot: RemoteSnapshot; imported?: number; receipt?: BillImportReceipt; reviewRows?: BillDraft[]; duplicate?: boolean; adopted?: boolean; error?: string; scene?: HomeResult; chain?: TripChain };
   async function commit(path: string, init: RequestInit, demo?: () => void, saved?: (body: WriteResponse) => void) {
     if (busy.current) return false;
     const current = sourceRef.current;
@@ -370,12 +372,15 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     }
   }
 
+  const [avoidSuggestion, setAvoidSuggestion] = useState<{ index: number; ids: string[] } | null>(null);
+  const avoidIds = avoidSuggestion && avoidSuggestion.index === suggestionIndex ? avoidSuggestion.ids : undefined;
   const localSuggestion = useMemo(
-    () => ({ ...planOutfit(items, suggestionIndex, weatherOn, weatherLabel), source: 'rules' as const }),
-    [items, suggestionIndex, weatherLabel, weatherOn],
+    () => ({ ...planOutfit(items, suggestionIndex, weatherOn, weatherLabel, avoidIds), source: 'rules' as const }),
+    [items, suggestionIndex, weatherLabel, weatherOn, avoidIds],
   );
   const [remoteSuggestion, setRemoteSuggestion] = useState<{ key: string; value: StoreValue['suggestion'] } | null>(null);
-  const avoidSuggestion = useRef<{ index: number; ids: string[] } | null>(null);
+  const [adoptedSuggestion, setAdoptedSuggestion] = useState<{ index: number; weather: string | null; value: StoreValue['suggestion'] } | null>(null);
+  const activeWeather = weatherOn ? weatherLabel : null;
   const suggestionKey = useMemo(() => source === 'api' && model.configured && items.length ? JSON.stringify([
     model.baseUrl, model.model, suggestionIndex, weatherOn, weatherLabel,
     items.map(({ id, name, category, season, color, occasion }) => [id, name, category, season, color, occasion]).sort(),
@@ -384,17 +389,18 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     if (!suggestionKey) return;
     const request = new AbortController();
     const query = new URLSearchParams();
-    if (avoidSuggestion.current?.index === suggestionIndex) {
-      for (const id of avoidSuggestion.current.ids) query.append('avoid', id);
-    }
+    for (const id of avoidIds ?? []) query.append('avoid', id);
     void api<StoreValue['suggestion']>(`/api/wardrobe/suggestion?${query}`, { signal: request.signal }).then((value) => {
       if (!request.signal.aborted) setRemoteSuggestion({ key: suggestionKey, value });
     }).catch(() => { /* The rule-based suggestion remains available. */ });
     return () => request.abort();
-  }, [suggestionKey, suggestionIndex]);
+  }, [suggestionKey, avoidIds]);
   const candidate = suggestionKey && remoteSuggestion?.key === suggestionKey ? remoteSuggestion.value : null;
-  const suggestion = candidate?.source === 'model' && candidate.itemIds.length > 0
+  const plannedSuggestion = candidate?.source === 'model' && candidate.itemIds.length > 0
     && candidate.itemIds.every((id) => items.some((item) => item.id === id)) ? candidate : localSuggestion;
+  const suggestion = outfitAdopted && adoptedSuggestion && adoptedSuggestion.index === suggestionIndex && adoptedSuggestion.weather === activeWeather
+    && adoptedSuggestion.value.itemIds.every((id) => items.some((item) => item.id === id))
+    ? adoptedSuggestion.value : plannedSuggestion;
 
   function toast(message: string) {
     const id = uid('toast');
@@ -497,19 +503,16 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         return null;
       }
     },
-    draftFromOrder: async (text) => {
+    draftFromOrder: async (input, useModel = false) => {
       if (sourceRef.current === 'api') {
         try {
-          const body = await api<{ drafts: ClothingDraft[] }>('/api/wardrobe/drafts', {
-            method: 'POST',
-            body: JSON.stringify({ text }),
-          });
-          return body.drafts;
+          const taobao = typeof input === 'string' ? { text: input, useModel } : { products: input };
+          return await api<ImportPreview>('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ taobao }) }, 40_000);
         } catch (error) {
-          toast(`服务暂不可用，使用本机估算：${errorDetail(error)}`);
+          toast(`服务暂不可用，改用本机规则：${errorDetail(error)}`);
         }
       }
-      return draftsFromOrder(text);
+      return localOrderPreview(input);
     },
     updateItem: async (item) => {
       return commit(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(item) }, () => {
@@ -557,21 +560,27 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     },
     adoptOutfitSuggestion: async () => {
       if (outfitAdopted || suggestion.itemIds.length === 0) return false;
+      const rememberSuggestion = () => setAdoptedSuggestion({ index: suggestionIndex, weather: activeWeather, value: suggestion });
       return commit('/api/wardrobe/suggestion/adopt', { method: 'POST', body: JSON.stringify({ itemIds: suggestion.itemIds }) }, () => {
         bumpWears(suggestion.itemIds);
         setOutfitAdopted(true);
+        rememberSuggestion();
         markTip('outfit');
         toast('已采纳今日穿搭');
-      }, () => toast('已采纳今日穿搭'));
+      }, ({ adopted, snapshot }) => {
+        if (adopted && snapshot.suggestionIndex === suggestionIndex) rememberSuggestion();
+        toast(adopted ? '已采纳今日穿搭' : '此轮穿搭已采纳');
+      });
     },
     refreshSuggestion: async () => {
       return commit('/api/wardrobe/suggestion/refresh', { method: 'POST' }, () => {
+        setAvoidSuggestion({ index: suggestionIndex + 1, ids: suggestion.itemIds });
         setSuggestionIndex((index) => index + 1);
+        setAdoptedSuggestion(null);
         setOutfitAdopted(false);
-        toast('换了一套建议');
       }, ({ snapshot }) => {
-        avoidSuggestion.current = { index: snapshot.suggestionIndex, ids: suggestion.itemIds };
-        toast('换了一套建议');
+        setAvoidSuggestion({ index: snapshot.suggestionIndex, ids: suggestion.itemIds });
+        setAdoptedSuggestion(null);
       });
     },
     toggleWeather: async () => {
@@ -849,8 +858,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('已记到这趟行程');
       }, () => toast('已记到这趟行程'));
     },
-    adoptActions: async (actions, key) => {
-      return commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key, actions }) }, () => {
+    adoptActions: async (actions, key, arrangementId) => {
+      return commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key, actions, arrangementId }) }, () => {
         if (key === 'cross') {
           setItems((current) => current.map((item) => (['w1', 'w2', 'w3'].includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
           setSuggestionIndex(1);

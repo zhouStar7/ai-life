@@ -1,0 +1,93 @@
+.arrange-cat { display: none; }
+
+@media (min-width: 1280px) {
+  .hero-copy > .overview-arrange { display: none; }
+
+  /* Keep the floating button clear of overview content and toasts. */
+  .viewport > .overview-page { margin-inline-end: max(80px, calc((100% - 1280px) / 2)); }
+  .app:has(.arrange-cat) > .toasts { inset-inline-end: 116px; }
+
+  .arrange-cat {
+    position: fixed;
+    z-index: 20;
+    inset-inline-end: 16px;
+    bottom: 20px;
+    display: grid;
+    justify-items: center;
+    width: 88px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-box);
+    background: transparent;
+    color: var(--primary-text);
+    cursor: pointer;
+  }
+
+  .arrange-cat:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 4px;
+  }
+
+  .arrange-cat-art {
+    position: relative;
+    display: block;
+    width: 88px;
+    height: 88px;
+    pointer-events: none;
+  }
+
+  .arrange-cat-portrait {
+    position: absolute;
+    inset: 5px 0 0;
+    background: url('../assets/arrange-cat.webp') center bottom / contain no-repeat;
+    transform-origin: 50% 85%;
+  }
+
+  .arrange-cat-question {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    place-items: center;
+    width: 25px;
+    height: 25px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 50% 50% 50% 4px;
+    background: var(--primary-badge-bg);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .arrange-cat-label {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    background: var(--bg-card);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--text-main) 12%, transparent);
+    font-size: 14px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .arrange-cat:is(:hover, :focus-visible, :active) .arrange-cat-label {
+    border-color: var(--border-focus);
+    background: var(--primary-badge-bg);
+  }
+}
+
+@media (min-width: 1280px) and (prefers-reduced-motion: no-preference) {
+  .arrange-cat-art { animation: arrange-cat-peek 440ms ease-out; }
+  .arrange-cat-portrait, .arrange-cat-question { transition: transform 280ms cubic-bezier(.2, .8, .3, 1.25); }
+  .arrange-cat:is(:hover, :focus-visible) .arrange-cat-portrait { transform: translateY(-3px) rotate(-10deg); }
+  .arrange-cat:is(:hover, :focus-visible) .arrange-cat-question { transform: translate(2px, -5px) rotate(10deg); }
+}
+
+@keyframes arrange-cat-peek {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}

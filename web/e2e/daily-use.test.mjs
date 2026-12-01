@@ -42,6 +42,7 @@ test('personal workspace daily use in Chrome', async (t) => {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 375, height: 812 }, timezoneId: 'Asia/Shanghai' });
+  await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
   page.setDefaultTimeout(8000);
   assert.equal((await fetch(`${origin}/api/snapshot`)).status, 401);
   await page.goto(origin);
@@ -51,6 +52,215 @@ test('personal workspace daily use in Chrome', async (t) => {
   await page.getByRole('button', { name: '注册并进入' }).click();
   await page.getByRole('heading', { name: '今日概览' }).waitFor();
   const snapshot = async () => (await page.request.get(`${origin}/api/snapshot`)).json();
+  await t.test('command palette searches and account menu dismisses', async () => {
+    const search = page.getByRole('button', { name: '搜索页面、操作或生活记录' });
+    const dialog = page.getByRole('dialog', { name: '搜索与快速操作' });
+    await search.click();
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Control+k');
+    await dialog.getByLabel('搜索页面、操作或生活记录').fill('衣橱');
+    await dialog.getByRole('button', { name: /衣橱/ }).first().click();
+    assert.match(page.url(), /wardrobe/);
+    await page.goto(origin);
+    const account = page.getByRole('button', { name: /账号菜单/ }).first();
+    await account.click();
+    assert.equal(await account.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await account.getAttribute('aria-expanded'), 'false');
+  });
+  await t.test('every module shares the desktop and mobile navigation', async () => {
+    const mobileViewport = page.viewportSize();
+    const desktopViewport = { width: 1440, height: 900 };
+    const top = page.locator('.top');
+    const rail = page.locator('.side');
+    const mobileNav = page.locator('.tabbar');
+    const fits = () => page.locator('.viewport').evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+    try {
+      for (const [label, heading] of [
+        ['今日概览', '今日概览'], ['衣橱', '我的衣橱'], ['饮食', '饮食'], ['家居', '家居'],
+        ['出行', '出行'], ['支出统计', '支出统计'], ['设置', '设置'],
+      ]) {
+        await page.setViewportSize(desktopViewport);
+        const link = rail.getByRole('link', { name: label, exact: true });
+        await link.click();
+        await page.getByRole('heading', { name: heading, level: 1, exact: true }).waitFor();
+        assert.equal(await link.getAttribute('aria-current'), 'page');
+        assert.equal(Math.round((await rail.boundingBox()).width), 80);
+        assert.equal(Math.round((await top.boundingBox()).height), 63);
+        const search = label === '衣橱'
+          ? top.getByRole('searchbox', { name: '搜索衣橱' })
+          : top.getByRole('button', { name: '搜索页面、操作或生活记录' });
+        assert.equal(await search.isVisible(), true);
+        assert.equal(await top.getByRole('button', { name: '今天想安排什么？' }).isVisible(), true);
+        assert.ok(await fits(), `${label} fits the desktop viewport`);
+
+        await page.setViewportSize(mobileViewport);
+        assert.equal(await rail.isVisible(), false);
+        assert.equal(await search.isVisible(), true);
+        assert.equal(await top.getByRole('button', { name: /账号菜单/ }).isVisible(), true);
+        assert.equal(await mobileNav.getByRole('button', { name: 'AI 安排' }).isVisible(), true);
+        assert.ok(await fits(), `${label} fits the mobile viewport`);
+      }
+    } finally {
+      await page.setViewportSize(mobileViewport);
+      await page.goto(origin);
+    }
+  });
+  await t.test('the desktop account menu opens beside the sidebar footer', async () => {
+    const mobileViewport = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 360 });
+    try {
+      const sidebar = page.locator('.side');
+      await sidebar.getByRole('button', { name: /账号菜单/ }).click();
+      const menu = sidebar.locator('.account-popover');
+      assert.ok(await menu.evaluate(node => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        const footer = node.closest('.user');
+        const { right: footerRight } = footer.getBoundingClientRect();
+        return left >= footerRight && right <= innerWidth && top >= 0 && bottom <= innerHeight
+          && node.contains(document.elementFromPoint(right - 4, (top + bottom) / 2));
+      }), 'the account popover stays beside the rail and above the workspace');
+      const navigation = sidebar.getByRole('navigation', { name: '主导航' });
+      await navigation.getByRole('link', { name: '支出统计' }).scrollIntoViewIfNeeded();
+      await menu.getByRole('link', { name: '设置' }).click();
+      await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+      await menu.waitFor({ state: 'hidden' });
+    } finally {
+      await page.setViewportSize(mobileViewport);
+      await page.goto(origin);
+    }
+  });
+  await t.test('appearance previews switch the whole app and persist after reload', async () => {
+    const root = page.locator('html');
+    const theme = () => root.getAttribute('data-theme');
+    const app = page.locator('.app');
+    const background = () => app.evaluate((node) => getComputedStyle(node).backgroundColor);
+    assert.equal(await theme(), 'chinese-ink');
+    const defaultBackground = await background();
+
+    await page.getByRole('link', { name: '我的', exact: true }).click();
+    const choices = page.getByRole('group', { name: '外观主题' });
+    const ink = choices.getByRole('radio', { name: '宣纸水墨' });
+    await ink.waitFor();
+    assert.equal(await choices.getByRole('radio').count(), 5);
+    assert.equal(await ink.isChecked(), true);
+    await ink.press('ArrowRight');
+    assert.equal(await choices.getByRole('radio', { name: '玄墨松青' }).isChecked(), true);
+    assert.equal(await theme(), 'chinese-zen');
+    assert.equal(await root.evaluate(node => getComputedStyle(node).colorScheme), 'dark');
+    const darkBackground = await background();
+    assert.notEqual(darkBackground, defaultBackground);
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#0f1311');
+
+    await page.getByRole('button', { name: '生活', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: '我的生活' });
+    assert.equal(await menu.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 30, 27)');
+    await menu.getByRole('link', { name: /饮食/ }).click();
+    await page.getByTestId('add-meal').waitFor();
+    assert.equal(await theme(), 'chinese-zen');
+    assert.equal(await background(), darkBackground);
+    await page.reload();
+    await page.getByTestId('add-meal').waitFor();
+    assert.equal(await theme(), 'chinese-zen');
+    assert.equal(await background(), darkBackground);
+
+    await page.getByRole('link', { name: '我的', exact: true }).click();
+    assert.equal(await choices.getByRole('radio', { name: '玄墨松青' }).isChecked(), true);
+    for (const [name, id, scheme] of [
+      ['黑白极简', 'mono-minimal', 'light'],
+      ['深海青蓝', 'slate-teal', 'dark'],
+      ['北欧暖白', 'warm-nordic', 'light'],
+      ['宣纸水墨', 'chinese-ink', 'light'],
+    ]) {
+      const preview = choices.locator(`[data-theme="${id}"]`);
+      const previewBackground = await preview.evaluate(node => getComputedStyle(node).backgroundColor);
+      await choices.getByRole('radio', { name }).check();
+      assert.equal(await theme(), id);
+      assert.equal(await root.evaluate(node => getComputedStyle(node).colorScheme), scheme);
+      assert.equal(await background(), previewBackground);
+    }
+    assert.equal(await background(), defaultBackground);
+    await page.getByRole('link', { name: '今日', exact: true }).click();
+    await page.getByRole('heading', { name: '今日概览' }).waitFor();
+  });
+  await t.test('overview month selection and arrangement sheet remain accessible', async () => {
+    const month = page.getByLabel('选择账本月份');
+    await month.fill('2025-03');
+    await page.getByText('2025 年 03 月累计支出').waitFor();
+    await page.getByRole('button', { name: /查看完整账本/ }).click();
+    assert.match(page.url(), /month=2025-03/);
+    await page.goto(origin);
+    const trigger = page.getByRole('button', { name: /帮我安排今天/ });
+    await trigger.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    await page.waitForFunction(() => {
+      const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+      return box && Math.abs(box.right - window.innerWidth) < 2;
+    });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await trigger.evaluate((node) => node === document.activeElement), true);
+  });
+  await t.test('arrangement opens from the mobile tabs, desktop header and overview cat', async () => {
+    const cat = page.locator('.arrange-cat');
+    const mobile = page.getByRole('button', { name: 'AI 安排', exact: true });
+    const headerArrange = page.locator('.top').getByRole('button', { name: '今天想安排什么？', exact: true });
+    const portrait = cat.locator('.arrange-cat-portrait');
+    const dialog = page.getByRole('dialog', { name: '今天想安排什么？' });
+    try {
+      assert.equal(await headerArrange.isVisible(), false);
+      assert.equal(await cat.isVisible(), false);
+      await mobile.click();
+      await dialog.waitFor();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+
+      await page.setViewportSize({ width: 1279, height: 900 });
+      assert.equal(await mobile.isVisible(), false);
+      assert.equal(await cat.isVisible(), false);
+      await headerArrange.click();
+      await dialog.waitFor();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      assert.equal(await headerArrange.isVisible(), true);
+      assert.equal(await page.getByRole('button', { name: /帮我安排今天/ }).count(), 0);
+      assert.equal(await cat.evaluate((button) => getComputedStyle(button).position), 'fixed');
+      assert.ok(await portrait.evaluate(async (element) => {
+        const source = getComputedStyle(element).backgroundImage.match(/^url\("(.+)"\)$/)?.[1];
+        if (!source) return false;
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        return image.naturalWidth > 0;
+      }));
+      await page.keyboard.press('Tab');
+      await cat.focus();
+      await page.waitForFunction(() => {
+        const portrait = document.querySelector('.arrange-cat:focus-visible .arrange-cat-portrait');
+        return portrait && getComputedStyle(portrait).transform !== 'none';
+      });
+      await page.keyboard.press('Enter');
+      await dialog.waitFor();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.equal(await cat.evaluate((button) => button === document.activeElement), true);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await portrait.evaluate((element) => getComputedStyle(element).transform), 'none');
+      await cat.click();
+      await dialog.waitFor();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
+  });
   await t.test('a failed meal write preserves input and a retry persists once', async () => {
     await page.goto(`${origin}/diet`);
     await page.getByTestId('add-meal').click();
@@ -131,5 +341,354 @@ test('personal workspace daily use in Chrome', async (t) => {
     await page.getByRole('heading', { name: '行李清单' }).waitFor();
     const [trip] = (await snapshot()).trips;
     assert.ok(trip.timeline.length && trip.packing.length);
+  });
+  await t.test('Taobao share text, clipboard cover and order bookmark become editable drafts', async (t) => {
+    await page.goto(`${origin}/wardrobe`);
+    await page.getByRole('button', { name: '粘贴订单' }).click();
+    const order = page.getByRole('dialog', { name: '粘贴订单' });
+    const text = order.getByLabel('订单商品');
+    await text.fill('【淘宝】「白色亚麻衬衫」复制后打开淘宝');
+    await text.evaluate((element) => {
+      const png = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=');
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([Uint8Array.from(png, (char) => char.charCodeAt(0))], 'cover.png', { type: 'image/png' }));
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await order.getByAltText('待导入照片').waitFor();
+    await order.getByText('设置淘宝收藏夹书签').click();
+    const bookmark = await order.getByRole('link', { name: '导入到衣橱' }).getAttribute('href');
+    assert.match(bookmark, /^javascript:/);
+    await order.getByRole('button', { name: '生成草稿' }).click();
+    const batch = page.getByRole('dialog', { name: '批量入库' });
+    const name = batch.getByLabel('名称', { exact: true });
+    assert.equal(await name.inputValue(), '白色亚麻衬衫');
+    await batch.getByAltText('第 1 件单品照片').waitFor();
+    assert.equal((await snapshot()).items.length, 0);
+    assert.ok(await batch.evaluate((modal) => modal.scrollWidth <= modal.clientWidth));
+    await name.fill('白色亚麻衬衫 · 夏季款');
+    await batch.getByRole('button', { name: '确认入库' }).click();
+    await page.locator('.item-card').getByRole('heading', { name: '白色亚麻衬衫 · 夏季款' }).waitFor();
+
+    const orders = 'https://buyertrade.taobao.com/trade/itemlist/list_bought_items.htm';
+    await page.route(orders, (route) => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: `<div data-order-item>
+        <div data-order-item-title>黑色直筒裤</div><div data-order-item-variant>M 码</div><div data-paid-unit-price>¥ 89.50</div>
+      </div><div data-order-item>
+        <div data-order-item-title>白色运动鞋</div><div data-order-item-variant>42 码</div><div data-listing-price>¥ 129</div>
+      </div>`,
+    }));
+    t.after(() => page.unroute(orders));
+    await page.goto(orders);
+    await Promise.all([page.waitForURL(`${origin}/wardrobe*`, { waitUntil: 'domcontentloaded' }), page.evaluate((href) => {
+      const link = document.createElement('a');
+      link.href = href;
+      document.body.append(link);
+      link.click();
+    }, bookmark)]);
+    const imported = page.getByRole('dialog', { name: '淘宝书签导入' });
+    await imported.getByText('黑色直筒裤 · M 码').waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal((await snapshot()).items.length, 1);
+    await imported.getByRole('button', { name: '生成草稿' }).click();
+    const prices = batch.getByLabel('购入价格（元，选填）');
+    assert.equal(await prices.nth(0).inputValue(), '89.5');
+    assert.equal(await prices.nth(1).inputValue(), '');
+    await batch.getByText('页面参考价 ¥129.00', { exact: true }).waitFor();
+    await batch.getByRole('button', { name: '确认入库' }).click();
+    await batch.waitFor({ state: 'detached' });
+    await page.reload();
+    await page.locator('.item-card').getByRole('heading', { name: '白色运动鞋 · 42 码' }).waitFor();
+    const items = (await snapshot()).items;
+    assert.equal(items.find((item) => item.name === '黑色直筒裤 · M 码').price, 89.5);
+    assert.equal(items.find((item) => item.name === '白色运动鞋 · 42 码').price, null);
+    const cover = items.find((item) => item.name === '白色亚麻衬衫 · 夏季款').cover;
+    assert.equal((await page.request.get(`${origin}${cover}`)).status(), 200);
+
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=', 'base64');
+    await page.route('https://img.alicdn.com/**', (route) => route.fulfill({ contentType: 'image/png', body: pngBytes }));
+    t.after(() => page.unroute('https://img.alicdn.com/**'));
+
+    const tmallDivDetail = 'https://trade.tmall.com/detail/orderDetail.htm?bizOrderId=1001';
+    await page.route(tmallDivDetail, (route) => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: `<div class="orderWrapper--a1">
+        <div class="rowCard--b2">
+          <a href="//detail.tmall.com/item.htm?id=712345678901"><img src="https://img.alicdn.com/bao/uploaded/i1/knit.png" style="width:80px;height:80px;display:block"></a>
+          <div class="infoCol--c3">
+            <a href="//detail.tmall.com/item.htm?id=712345678901">美利奴羊毛圆领针织衫<span style="opacity:0">复制标题</span></a>
+            <a href="//trade.tmall.com/detail/orderSnap.htm?tradeID=1001">[交易快照]</a>
+            <a href="//detail.tmall.com/item.htm?id=712345678901">再次购买</a>
+            <div class="meta--d4">颜色分类：燕麦灰；尺码：L</div>
+          </div>
+          <div class="price--e5">¥ 299.00</div>
+        </div>
+        <section class="tb-recommend-list">
+          <h2>猜你喜欢</h2>
+          <div class="recCard--f6">
+            <a href="//detail.tmall.com/item.htm?id=999999999999"><img src="https://img.alicdn.com/bao/uploaded/i1/ad.png" style="width:80px;height:80px;display:block"></a>
+            <a href="//detail.tmall.com/item.htm?id=999999999999">推荐广告拖鞋</a>
+          </div>
+        </section>
+      </div>`,
+    }));
+    t.after(() => page.unroute(tmallDivDetail));
+    await page.goto(tmallDivDetail);
+    await Promise.all([page.waitForURL(`${origin}/wardrobe*`, { waitUntil: 'domcontentloaded' }), page.evaluate((href) => {
+      const link = document.createElement('a');
+      link.href = href;
+      document.body.append(link);
+      link.click();
+    }, bookmark)]);
+    await imported.getByText('美利奴羊毛圆领针织衫 · 颜色分类：燕麦灰；尺码：L').waitFor();
+    assert.equal(await imported.getByText(/推荐广告拖鞋/).count(), 0);
+    assert.equal(await imported.getByText(/复制标题/).count(), 0);
+    await imported.getByRole('button', { name: '取消' }).click();
+
+    const tmallSpaDetail = 'https://trade.tmall.com/detail/orderDetail.htm?bizOrderId=1002';
+    await page.route(tmallSpaDetail, (route) => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: `<div class="page--x0">
+        <div class="left--x1">
+          <div class="status--s1">交易成功</div>
+          <div class="actions--s2"><button>再买一单</button><button>加入购物车</button></div>
+          <div class="shopBlock--s3">
+            <div class="shopHeader--s4">
+              <span>天猫</span><span>影视飓风官方旗舰店</span>
+              <a href="//trade.tmall.com/detail/orderSnap.htm?tradeID=1002">查看交易快照 &gt;</a>
+            </div>
+            <div class="card--x2">
+              <img src="https://img.alicdn.com/imgextra/i2/tshirt.png" style="width:88px;height:88px;display:block">
+              <div class="text--x3">
+                <div class="heading--x4">影视飓风"凉伴"二代抗菌短袖STORMCREW凉感速干T恤26夏季新款男女</div>
+                <div class="meta--x5">清雾绿;M</div>
+                <div class="tags--x6">退货宝 大促价保 不符包赔 假一赔四 极速退款 7天无理由退换</div>
+                <div class="btns--x7"><button>加入购物车</button><button>申请售后</button><button>换货完成</button></div>
+                <div class="banner--x8">换货成功 您已确认收货</div>
+              </div>
+              <div class="amountCol--x9">
+                <div class="now--x10"><span>¥</span><span>63.20</span></div>
+                <div class="old--x11" style="text-decoration:line-through"><span>¥ 99.00</span></div>
+                <div class="qty--x12">x1</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="right--r1">
+          <div>付款详情</div>
+          <div>商品总价 ¥ 99.00</div>
+          <div>实付款 ¥ 63.20</div>
+          <div>订单信息</div>
+          <a href="//trade.tmall.com/detail/orderSnap.htm?tradeID=1002">发生交易争议时，可作为判断依据 &gt;</a>
+        </aside>
+      </div>`,
+    }));
+    t.after(() => page.unroute(tmallSpaDetail));
+    await page.goto(tmallSpaDetail);
+    await Promise.all([page.waitForURL(`${origin}/wardrobe*`, { waitUntil: 'domcontentloaded' }), page.evaluate((href) => {
+      const link = document.createElement('a');
+      link.href = href;
+      document.body.append(link);
+      link.click();
+    }, bookmark)]);
+    await imported.getByText('影视飓风"凉伴"二代抗菌短袖STORMCREW凉感速干T恤26夏季新款男女 · 清雾绿;M').waitFor();
+    assert.equal(await imported.getByText(/查看交易快照|退货宝/).count(), 0);
+    await imported.getByRole('button', { name: '生成草稿' }).click();
+    await batch.getByText('页面参考价 ¥63.20', { exact: true }).waitFor();
+    await batch.getByRole('button', { name: '关闭' }).click();
+    await batch.waitFor({ state: 'detached' });
+  });
+  await t.test('wardrobe filters, item drawer and outfit actions work together', async () => {
+    await page.goto(`${origin}/wardrobe`);
+    const search = page.getByRole('searchbox', { name: '搜索衣橱' });
+    const categories = page.getByRole('group', { name: '单品分类' });
+    const cards = page.locator('.item-card');
+    const fits = () => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.viewport,.modal')]
+      .every((node) => node.scrollWidth <= node.clientWidth + 1));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    try {
+      const top = page.locator('.top');
+      const rail = page.locator('.side');
+      await top.getByRole('searchbox', { name: '搜索衣橱' }).waitFor();
+      assert.equal(Math.round((await rail.boundingBox()).width), 80);
+      assert.equal(await rail.getByRole('link', { name: '衣橱' }).getAttribute('aria-current'), 'page');
+      assert.match(await top.locator('time').getAttribute('datetime'), /^\d{4}-\d{2}-\d{2}$/);
+      const arrange = top.getByRole('button', { name: '今天想安排什么？' });
+      await arrange.click();
+      const arrangement = page.getByRole('dialog', { name: '今天想安排什么？' });
+      await arrangement.waitFor();
+      await page.keyboard.press('Escape');
+      await arrangement.waitFor({ state: 'detached' });
+      assert.equal(await arrange.evaluate((node) => node === document.activeElement), true);
+
+      await page.setViewportSize({ width: 1024, height: 360 });
+      const account = rail.getByRole('button', { name: /账号菜单/ });
+      await account.click();
+      assert.ok(await rail.locator('.account-popover').evaluate((node) => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight
+          && node.contains(document.elementFromPoint(right - 4, (top + bottom) / 2));
+      }), 'the rail account menu fits and stays above the workspace');
+      await page.keyboard.press('Escape');
+      assert.equal(await account.evaluate((node) => node === document.activeElement), true);
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      await categories.getByRole('button', { name: '裤装' }).click();
+      await search.fill('白色 通勤');
+      await page.getByText('没有符合条件的单品').waitFor();
+      await page.getByTestId('add-item').click();
+      const create = page.getByRole('dialog', { name: '添加单品' });
+      await create.getByLabel('名称').fill('青色针织衫');
+      await create.getByLabel('颜色').fill('青色');
+      await create.getByRole('button', { name: '保存', exact: true }).click();
+      await cards.getByRole('heading', { name: '青色针织衫' }).waitFor();
+      assert.equal(await search.inputValue(), '');
+      assert.equal(await categories.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('.wardrobe-grid').evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length), 3);
+      assert.ok(await fits());
+
+      await categories.getByRole('button', { name: '上衣' }).click();
+      await search.fill('通勤 青色');
+      assert.equal(await cards.count(), 1);
+      const trigger = cards.getByRole('button', { name: '查看 青色针织衫' });
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      const detail = page.getByRole('dialog', { name: '单品详情' });
+      await detail.getByRole('heading', { name: '青色针织衫' }).waitFor();
+      await detail.getByRole('button', { name: '编辑单品' }).click();
+      const edit = page.getByRole('dialog', { name: '编辑单品' });
+      await edit.getByLabel('名称').fill('青色棉针织衫');
+      await edit.getByRole('button', { name: '保存', exact: true }).click();
+      await detail.getByRole('heading', { name: '青色棉针织衫' }).waitFor();
+      await page.keyboard.press('Escape');
+      await detail.waitFor({ state: 'detached' });
+      assert.equal(await cards.getByRole('button', { name: '查看 青色棉针织衫' }).evaluate((node) => node === document.activeElement), true);
+      assert.equal(await search.inputValue(), '通勤 青色');
+      await page.getByRole('button', { name: '清空搜索' }).click();
+      await categories.getByRole('button', { name: '全部', exact: true }).click();
+
+      const preview = page.getByRole('list', { name: '推荐穿搭中的单品' });
+      const before = await preview.getByRole('button').allTextContents();
+      await page.getByTestId('adopt-outfit').click();
+      await page.getByRole('button', { name: '已采纳' }).waitFor();
+      assert.deepEqual(await preview.getByRole('button').allTextContents(), before);
+      await page.getByLabel('排序').selectOption('wears');
+      const counts = await cards.locator('.wardrobe-wear strong').allTextContents();
+      assert.deepEqual(counts.map((label) => Number(label.match(/\d+/)[0])), [1, 1, 1, 0]);
+      await page.getByRole('button', { name: '保存到穿搭集', exact: true }).click();
+      await page.getByRole('button', { name: '已保存到穿搭集' }).waitFor();
+      const favorite = page.getByRole('button', { name: /收藏 今日推荐/ });
+      await favorite.click();
+      await page.getByRole('button', { name: /收藏 今日推荐/, pressed: true }).waitFor();
+      await page.getByRole('button', { name: /套用 今日推荐/ }).click();
+      await page.getByText('最近套用', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '换一换' }).click();
+      await page.getByRole('button', { name: '采纳穿搭' }).waitFor();
+      assert.notDeepEqual(await preview.getByRole('button').allTextContents(), before);
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.ok(await fits(), 'wardrobe fits a narrow mobile screen');
+      assert.equal(await rail.isVisible(), false);
+      assert.equal(await top.getByRole('searchbox', { name: '搜索衣橱' }).isVisible(), true);
+      assert.equal(await page.getByRole('button', { name: 'AI 安排', exact: true }).isVisible(), true);
+      await page.getByRole('link', { name: '查看今日穿搭' }).click();
+      assert.equal(await page.getByRole('heading', { name: '今日穿搭' }).evaluate((node) => node === document.activeElement), true);
+      await cards.getByRole('button', { name: '查看 青色棉针织衫' }).click();
+      await detail.waitFor();
+      assert.ok(await fits(), 'the item drawer fits a narrow mobile screen');
+      await detail.getByRole('button', { name: '删除单品', exact: true }).click();
+      const confirm = page.getByRole('dialog', { name: '删除单品' });
+      await confirm.getByRole('button', { name: '取消' }).click();
+      await detail.getByRole('heading', { name: '青色棉针织衫' }).waitFor();
+      await detail.getByRole('button', { name: '删除单品', exact: true }).click();
+      await confirm.getByRole('button', { name: '确认删除' }).click();
+      await confirm.waitFor({ state: 'detached' });
+      assert.ok(!(await snapshot()).items.some((item) => item.name === '青色棉针织衫'));
+      await page.getByRole('link', { name: '查看账单' }).click();
+      assert.equal(new URL(page.url()).searchParams.get('tag'), '衣');
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.setViewportSize({ width: 375, height: 812 });
+    }
+  });
+  await t.test('model discovery, capability tests and saving are independent', async (t) => {
+    const path = '**/api/model/check';
+    const gateway = 'http://127.0.0.1:3425';
+    const imageModel = 'antigravity-bridge/gemini-4-neon';
+    const requests = [];
+    let legacy = false;
+    await page.route(path, async (route) => {
+      const { capability, model } = route.request().postDataJSON();
+      requests.push(capability);
+      if (capability === 'list') {
+        const models = [imageModel, 'text-only', 'unknown'];
+        const entries = [
+          { id: imageModel, label: 'Gemini Neon', provider: 'Antigravity', inputs: ['text', 'image'] },
+          { id: 'text-only', inputs: ['text'] },
+          { id: 'unknown' },
+        ];
+        await route.fulfill({ json: legacy ? { models } : { models, entries } });
+      } else if (capability === 'image') {
+        await route.fulfill({ status: 502, json: { error: '上游模型额度已用尽，请检查额度。', code: 'quota_exhausted', upstreamStatus: 429 } });
+      } else {
+        await route.fulfill({ json: { model, capability } });
+      }
+    });
+    t.after(() => page.unroute(path));
+    await page.goto(`${origin}/settings`);
+    const panel = page.getByRole('article', { name: '模型连接' });
+    const address = panel.getByLabel('接口地址');
+    const discover = panel.getByRole('button', { name: '获取模型列表' });
+    const save = panel.getByRole('button', { name: '保存连接' });
+    await address.fill(gateway);
+    await discover.click();
+    await panel.getByText('找到 3 个模型。').waitFor();
+    assert.deepEqual(requests, ['list']);
+    assert.equal((await snapshot()).model.configured, false);
+
+    const search = panel.getByRole('searchbox', { name: '搜索模型' });
+    const picker = panel.getByLabel('可用模型');
+    await search.fill('antigravity');
+    await panel.getByText('1 个匹配模型').waitFor();
+    await search.clear();
+    await panel.getByRole('checkbox', { name: '仅标注支持图片' }).check();
+    await panel.getByText('1 个匹配模型').waitFor();
+    await picker.selectOption(imageModel);
+    await panel.getByText(/当前模型.*Gemini Neon.*Antigravity.*标注支持图片/).waitFor();
+    assert.ok(await picker.evaluate(element => element.getBoundingClientRect().height >= 44));
+    assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth));
+    assert.deepEqual(requests, ['list']);
+
+    await panel.getByRole('button', { name: '测试文字能力' }).click();
+    await panel.getByText('文字测试通过').waitFor();
+    await panel.getByRole('button', { name: '测试图片能力' }).click();
+    await panel.getByText(/图片测试失败.*额度/).waitFor();
+    assert.equal(await panel.getByText('文字测试通过').count(), 1);
+    assert.equal((await snapshot()).model.configured, false);
+
+    await panel.getByRole('button', { name: '手动输入模型 ID' }).click();
+    const manualId = panel.getByLabel('模型 ID', { exact: true });
+    await manualId.fill('custom/model');
+    await panel.getByText('文字未测试').waitFor();
+    await panel.getByText('图片未测试').waitFor();
+    await panel.getByLabel('API Key（选填）').fill('browser-test-key');
+    await panel.getByText('当前修改尚未保存。').waitFor();
+    await save.click();
+    await panel.getByText('连接已保存。', { exact: true }).waitFor();
+    assert.deepEqual((await snapshot()).model, { configured: true, baseUrl: gateway, model: 'custom/model' });
+    assert.equal(await panel.getByLabel('API Key（选填）').inputValue(), '');
+
+    await page.reload();
+    assert.equal(await manualId.inputValue(), 'custom/model');
+    await address.fill(`${gateway}/models`);
+    await panel.getByText(/留空会沿用此地址已保存的凭据/).waitFor();
+    legacy = true;
+    await discover.click();
+    await panel.getByText('找到 3 个模型。').waitFor();
+    await picker.selectOption('unknown');
+    await panel.getByText(/当前模型.*unknown.*图片能力未知/).waitFor();
+    assert.deepEqual(requests, ['list', 'text', 'image', 'list']);
+    assert.equal((await snapshot()).model.model, 'custom/model');
   });
 });

@@ -1,14 +1,16 @@
 import { SCENES, type SceneName } from '../types';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { useStore } from '../store';
-import { useAuth } from '../auth';
 import { Icon } from './Icon';
-import { arrange, errorDetail } from '../api/client';
+import { arrange, errorDetail, listArrangements, type ArrangementRecord } from '../api/client';
 import { Modal, SaveStatus } from './ui';
+import { AccountMenu, CommandPalette } from './ShellControls';
+import { ArrangementSheet } from './ArrangementSheet';
+import './shell.css';
 
 const DietPage = lazy(() => import('../pages/Diet').then(module => ({ default: module.DietPage })));
 const HomePage = lazy(() => import('../pages/Home').then(module => ({ default: module.HomePage })));
@@ -25,134 +27,101 @@ const LIFE_NAV = [
   { to: '/travel', label: '出行', icon: 'travel', description: '行程与行李' },
 ] as const;
 
-const NAV = [
+const SETTINGS_NAV = { to: '/settings', label: '设置', icon: 'settings' } as const;
+const MAIN_NAV = [
   { to: '/', label: '今日概览', icon: 'overview' },
   ...LIFE_NAV,
   { to: '/spending', label: '支出统计', icon: 'spending' },
-  { to: '/settings', label: '设置', icon: 'settings' },
 ] as const;
+const NAV = [...MAIN_NAV, SETTINGS_NAV] as const;
+
+const RAIL_ICONS = {
+  overview: 'dashboard',
+  wardrobe: 'hanger',
+  diet: 'cup',
+  home: 'house',
+  travel: 'compass',
+  spending: 'currency',
+  settings: 'gear',
+} as const;
+
+const headerDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
+
+function HeaderContext({ weather }: { weather: string }) {
+  const today = useLocalDate();
+  return (
+    <div className="header-context">
+      <time dateTime={today}>{headerDate.format(new Date(`${today}T12:00:00`))}</time>
+      {weather && weather !== '天气未知' && <strong>{weather}</strong>}
+    </div>
+  );
+}
 
 export function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
   const store = useStore();
-  const { session, offlineAccount, logout } = useAuth();
   const [navAt, setNavAt] = useState<string | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
-  const [omni, setOmni] = useState('');
-  const [omniAt, setOmniAt] = useState<string | null>(null);
+  const [wardrobeSearchHost, setWardrobeSearchHost] = useState<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLElement>(null);
   const navOpen = navAt === location.key;
-  const omniOpen = omniAt === location.key;
   const activePage = NAV.find((item) => item.to === location.pathname) ?? NAV[0];
-  const page = activePage.to === '/settings' || activePage.to === '/' ? 'overview' : activePage.to.slice(1);
+  const wardrobeActive = activePage.to === '/wardrobe';
   const lifeActive = LIFE_NAV.some((item) => item.to === location.pathname);
-  const account = session?.member;
-  const accountName = account?.name ?? (offlineAccount ? '离线账号' : '演示账号');
-  const avatar = Array.from(accountName)[0];
+
+  function navLink(item: (typeof NAV)[number]) {
+    return (
+      <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
+        <span className="left"><Icon name={RAIL_ICONS[item.icon]} />{item.label}</span>
+        <span className="nav-indicator" aria-hidden="true" />
+      </NavLink>
+    );
+  }
 
   useEffect(() => {
     document.title = `${activePage.label} · AI Life`;
-    document.documentElement.dataset.theme = 'chinese-ink';
-    document.documentElement.dataset.page = page;
     viewportRef.current?.scrollTo({ top: 0 });
-  }, [activePage, location.pathname, page]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!document.documentElement.dataset.modal && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        document.getElementById('omniInput')?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const hits = useMemo(() => {
-    const q = omni.trim().toLowerCase();
-    if (!q) return [];
-    const all = [
-      ...store.items.map((item) => ({ href: '/wardrobe', kind: '衣橱', title: item.name, meta: `${item.category} · ${item.color}` })),
-      ...store.recipes.map((item) => ({ href: '/diet', kind: '食谱', title: item.name, meta: item.tags.join(' / ') })),
-      ...store.devices.map((item) => ({ href: '/home', kind: '设备', title: item.name, meta: item.room })),
-      ...store.trips.map((item) => ({ href: '/travel', kind: '行程', title: item.title, meta: item.dateLabel })),
-    ];
-    return all.filter((item) => `${item.title} ${item.meta} ${item.kind}`.toLowerCase().includes(q)).slice(0, 6);
-  }, [omni, store.devices, store.items, store.recipes, store.trips]);
+  }, [activePage, location.pathname]);
 
   function openArrange() {
     setAiOpen(true);
   }
 
-  function openHit(href: string) {
-    setOmniAt(null);
-    setOmni('');
-    navigate(href);
-  }
-
   return (
     <div className="app">
       <aside className="side">
-        <div>
+        <div className="side-navigation">
           <div className="brand">
-            <span className="seal-mark" aria-hidden="true">生</span>
-            <div className="brand-name">AI 生活管家</div>
+            <span className="seal-mark" aria-hidden="true">AI</span>
+            <div className="brand-name">管家</div>
           </div>
-          <nav className="nav-block" aria-label="主导航">
-            {NAV.map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>
-                <span className="left"><Icon name={item.icon} />{item.label}</span>
-                <span className="nav-indicator" aria-hidden="true" />
-              </NavLink>
-            ))}
-          </nav>
+          <nav className="nav-block" aria-label="主导航">{MAIN_NAV.map(navLink)}</nav>
         </div>
         <div className="user">
-          <NavLink to="/settings" className="user-id">
-            <span className="avatar" aria-hidden="true">{avatar}</span>
-            <span><strong>{accountName}</strong>{account && <small>{account.username}</small>}</span>
-          </NavLink>
-          {(account || offlineAccount) && <button type="button" className="btn-text" onClick={() => void logout()}>退出登录</button>}
+          {navLink(SETTINGS_NAV)}
+          <AccountMenu />
         </div>
       </aside>
       <div className="workspace">
         <header className="top">
           <div className="mobile-brand">
-            <span className="mobile-wordmark"><span className="seal-mark" aria-hidden="true">生</span><strong>AI 生活管家</strong></span>
-            <NavLink to="/settings" className="mobile-profile" aria-label={`${accountName} · 我的设置`}>{avatar}</NavLink>
+            <span className="mobile-wordmark">
+              <span className="seal-mark" aria-hidden="true">AI</span>
+              <strong>生活管家</strong>
+            </span>
+            <AccountMenu mobile />
           </div>
-          <form
-            className="omni"
-            role="search"
-            onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOmniAt(null); }}
-            onKeyDown={(event) => { if (event.key === 'Escape') setOmniAt(null); }}
-            onSubmit={(event) => { event.preventDefault(); if (hits[0]) openHit(hits[0].href); }}
-          >
-            <span className="spark"><Icon name="search" /></span>
-            <input
-              id="omniInput"
-              aria-label="搜索衣橱、食谱、设备或行程"
-              enterKeyHint="search"
-              placeholder="搜索衣橱、食谱、设备或行程…"
-              value={omni}
-              onChange={(event) => { setOmni(event.target.value); setOmniAt(location.key); }}
-              onFocus={() => setOmniAt(location.key)}
-            />
-            <kbd>⌘K</kbd>
-            {omniOpen && hits.length > 0 ? (
-              <div className="hits-pop">
-                {hits.map((hit) => (
-                  <button type="button" className="hit" key={`${hit.kind}-${hit.title}`} onClick={() => openHit(hit.href)}>
-                    <strong>{hit.title}</strong>
-                    <small>{hit.kind} · {hit.meta}</small>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </form>
-          <div className="top-tools">
-            <button type="button" className="quick" data-testid="open-ai" aria-haspopup="dialog" onClick={openArrange}><Icon name="spark" /><span>今天想安排什么？</span></button>
+          <div className="shell-header">
+            <div className="header-search">
+              <CommandPalette onArrange={openArrange}>
+                {wardrobeActive ? <div ref={setWardrobeSearchHost} /> : undefined}
+              </CommandPalette>
+            </div>
+            <div className="header-actions">
+              <button type="button" className="header-arrange" aria-haspopup="dialog" onClick={openArrange}>今天想安排什么？</button>
+              <HeaderContext weather={store.weatherOn ? store.weatherLabel : ''} />
+            </div>
           </div>
         </header>
         <main className="viewport" ref={viewportRef}>
@@ -160,7 +129,7 @@ export function Shell() {
           <Suspense fallback={<p role="status" className="page-loading">正在打开页面…</p>}>
             <Routes>
               <Route path="/" element={<OverviewPage onArrange={openArrange} />} />
-              <Route path="/wardrobe" element={<WardrobePage />} />
+              <Route path="/wardrobe" element={<WardrobePage searchHost={wardrobeSearchHost} />} />
               <Route path="/diet" element={<DietPage />} />
               <Route path="/home" element={<HomePage />} />
               <Route path="/travel" element={<TravelPage />} />
@@ -206,8 +175,16 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const [planError, setPlanError] = useState('');
-  const [plan, setPlan] = useState<{ title: string; lines: string[]; href: string; label: string; actions?: unknown[]; key?: string } | null>(null);
+  const [plan, setPlan] = useState<{ id?: string; title: string; lines: string[]; href: string; label: string; actions?: unknown[]; key?: string } | null>(null);
+  const [history, setHistory] = useState<ArrangementRecord[]>([]);
   const today = useLocalDate();
+  useEffect(() => {
+    const controller = new AbortController();
+    listArrangements(controller.signal)
+      .then(({ items }) => { if (!controller.signal.aborted) setHistory(items); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   const todayMeals = store.meals.filter((meal) => meal.date === today);
   const proteinGap = Math.max(0, store.targets.protein - todayMeals.reduce((sum, meal) => sum + meal.protein, 0));
   const kcalGap = Math.max(0, store.targets.kcal - todayMeals.reduce((sum, meal) => sum + meal.kcal, 0));
@@ -226,6 +203,7 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
       const result = await arrange(value, controller.signal);
       if (controller.signal.aborted) return;
       setPlan({
+        id: result.id,
         title: result.title,
         lines: result.lines,
         href: result.href,
@@ -233,6 +211,10 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
         key: result.key,
         label: result.adopted ? '已采纳' : result.actions.length > 0 ? '采纳' : '打开',
       });
+      setHistory((current) => [
+        { ...result, date: today, request: value, at: new Date().toISOString() },
+        ...current.filter((item) => item.id !== result.id),
+      ].slice(0, 8));
       return;
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -293,8 +275,8 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
   }
 
   return (
-    <Modal title="今天想安排什么？" onClose={onClose}>
-      <p className="muted">生成安排或选择示例时，会处理输入文字及衣食住行支摘要。处理位置：{modelDestination(store.model.baseUrl)}。</p>
+    <ArrangementSheet title="今天想安排什么？" onClose={onClose}>
+      <p className="muted">生成安排或选择示例时，会处理输入文字及衣食住行支摘要，并保存在本机「最近安排」里。处理位置：{modelDestination(store.model.baseUrl)}。</p>
       <form onSubmit={(event) => { event.preventDefault(); submit(text); }}>
         <textarea rows={3} autoFocus aria-label="安排内容" placeholder="比如：出差前帮我准备一下" value={text} onChange={(event) => setText(event.target.value)} />
         <div className="pills" style={{ marginTop: 10 }}>
@@ -319,7 +301,9 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
             disabled={store.saving || plan.label === '已采纳'}
             onClick={async () => {
               if (plan.actions && plan.actions.length > 0 && plan.label === '采纳') {
-                if (!await store.adoptActions(plan.actions, plan.key)) return;
+                if (!await store.adoptActions(plan.actions, plan.key, plan.id)) return;
+                setPlan((current) => current ? { ...current, label: '已采纳' } : current);
+                setHistory((current) => current.map((item) => item.id === plan.id ? { ...item, adopted: true } : item));
               } else if (plan.label === '一键采纳' && !await store.executeCrossPlan()) return;
               const scene = plan.actions?.find((action): action is { type: 'apply_scene'; name: SceneName } => !!action && typeof action === 'object' && 'type' in action && action.type === 'apply_scene' && 'name' in action && SCENES.includes(action.name as SceneName));
               onOpen(plan.href);
@@ -328,6 +312,40 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
           >{plan.label}</button>
         </div>
       ) : null}
-    </Modal>
+      {history.length > 0 && (
+        <div className="plan-history">
+          <p className="plan-history-title">最近安排</p>
+          <ul>
+            {history.map((item) => (
+              <li key={item.id}>
+                <button type="button" className="plan-history-item" onClick={() => openRecord(item)}>
+                  <span>{item.title}</span>
+                  <small>{item.adopted ? '已采纳 · ' : ''}{planTime(item.at)}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </ArrangementSheet>
   );
+
+  function openRecord(record: ArrangementRecord) {
+    setPlanError('');
+    setPlan({
+      id: record.id,
+      title: record.title,
+      lines: record.lines,
+      href: record.href,
+      actions: record.actions,
+      key: record.key,
+      label: record.adopted ? '已采纳' : record.actions.length > 0 ? '采纳' : '打开',
+    });
+  }
+}
+
+function planTime(at: string) {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }

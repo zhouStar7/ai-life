@@ -2,24 +2,20 @@ import { useState } from 'react';
 import { useStore } from '../store';
 import { SPEND_TAGS, type Budgets } from '../types';
 import { Field } from '../components/ui';
-import { localOllamaBase } from '../../../shared/modelEndpoint';
-import { ModelCheck } from '../components/ModelCheck';
+import { ModelSettings } from '../components/ModelCheck';
 import { PackingCache } from '../components/PackingCache';
 import { WeatherSettings } from '../components/WeatherSettings';
 import { api, errorDetail } from '../api/client';
 import { useAuth } from '../auth';
 import { yuan } from '../format';
+import { currentTheme, selectTheme, THEMES } from '../theme';
 
 export function SettingsPage() {
   const store = useStore();
   const [budgetEdits, setBudgetEdits] = useState<Partial<Budgets>>({});
   const draft = { ...store.budgets, ...budgetEdits };
-  const [modelDraft, setModelDraft] = useState<{ baseUrl?: string; model?: string; apiKey: string }>({ apiKey: '' });
   const [testDevice, setTestDevice] = useState('');
-  const [credentialRevision, setCredentialRevision] = useState(0);
   const [homeDraft, setHomeDraft] = useState<{ baseUrl?: string; token: string }>({ token: '' });
-  const modelBase = modelDraft.baseUrl ?? (store.model.baseUrl || localOllamaBase);
-  const modelName = modelDraft.model ?? store.model.model;
   const moduleSum = SPEND_TAGS.reduce((sum, tag) => sum + (Number(draft[tag]) || 0), 0);
 
   function setNumber(key: keyof Budgets, value: string) {
@@ -31,6 +27,7 @@ export function SettingsPage() {
       <header className="page-head">
         <h1 className="display">设置</h1>
       </header>
+      <ThemeSettings />
       <AccountSettings />
       <article className="card">
         <h2>月预算</h2>
@@ -52,33 +49,7 @@ export function SettingsPage() {
       </article>
       <PackingCache />
       <WeatherSettings />
-      <article className="card">
-        <h2>模型连接</h2>
-        <p className="muted">地址留在本机。密钥保存后不会再显示。</p>
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (await store.setModel({ baseUrl: modelBase, model: modelName, apiKey: modelDraft.apiKey })) setModelDraft({ apiKey: '' });
-          }}
-          style={{ marginTop: 12 }}
-        >
-          <div className="form-grid">
-            <Field label="接口地址" wide>
-              <input placeholder="http://127.0.0.1:11434/v1" value={modelBase} onChange={(event) => setModelDraft({ ...modelDraft, baseUrl: event.target.value, apiKey: '' })} />
-            </Field>
-            <Field label="模型名称">
-              <input placeholder="llama3.1" value={modelName} onChange={(event) => setModelDraft({ ...modelDraft, model: event.target.value })} />
-            </Field>
-            <Field label="API Key">
-              <input type="password" autoComplete="off" placeholder={store.model.configured && modelBase === store.model.baseUrl ? '留空沿用此地址的凭据' : '本地模型可以留空'} value={modelDraft.apiKey} onChange={(event) => { setCredentialRevision(n => n + 1); setModelDraft({ ...modelDraft, apiKey: event.target.value }); }} />
-            </Field>
-          </div>
-          <ModelCheck key={`${credentialRevision}-${modelBase}`} connection={{ baseUrl: modelBase, apiKey: modelDraft.apiKey, model: modelName }} onModel={model => setModelDraft({ ...modelDraft, model })} />
-          <div className="modal-actions">
-            <button type="submit" disabled={store.saving} className="btn">保存连接</button>
-          </div>
-        </form>
-      </article>
+      <ModelSettings />
       <article className="card">
         <h2>数据接入</h2>
         <div className="toggle-row"><span>账单导入</span><span className="chip">CSV / 截图</span></div>
@@ -109,6 +80,34 @@ export function SettingsPage() {
         </select></label><button className="btn-ghost" disabled={!store.devices.some((d) => d.id === testDevice && !d.offline) || store.saving} onClick={() => store.toggleDevice(testDevice)}>预览测试动作</button></div>}
       </article>
     </div>
+  );
+}
+
+function ThemeSettings() {
+  const [selected, setSelected] = useState(currentTheme);
+
+  return (
+    <section className="card" aria-labelledby="theme-heading">
+      <h2 id="theme-heading">外观主题</h2>
+      <p className="muted">应用到所有页面，选择会保存在当前浏览器。</p>
+      <fieldset className="theme-options" aria-labelledby="theme-heading">
+        {THEMES.map((theme) => (
+          <label key={theme.id} className="theme-option">
+            <span aria-hidden="true" className="theme-preview" data-theme={theme.id}>
+              <span className="theme-preview-sidebar"><i /><i /><i /></span>
+              <span className="theme-preview-body"><i /><span><i /><i /></span></span>
+            </span>
+            <span className="theme-option-label">
+              <span>{theme.name}</span>
+              <input type="radio" name="appearance-theme" value={theme.id} checked={selected === theme.id} onChange={() => {
+                selectTheme(theme.id);
+                setSelected(theme.id);
+              }} />
+            </span>
+          </label>
+        ))}
+      </fieldset>
+    </section>
   );
 }
 

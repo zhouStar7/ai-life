@@ -115,6 +115,86 @@ test('suggestion and order drafts stay on the closet without a model', async () 
   assert.equal(JSON.stringify(manual.body).includes('eyJ'), false);
 });
 
+test('Taobao preview resolves public links, keeps share titles and downloads allowed covers', async (t) => {
+  const cover = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=';
+  const fetchLocal = globalThis.fetch;
+  const requests: string[] = [];
+  let modelRequest: unknown;
+  let modelFails = false;
+  t.mock.method(globalThis, 'fetch', async (input: URL | string, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith(base)) return fetchLocal(input, init);
+    if (url === 'https://model.example/v1/chat/completions') {
+      const { messages } = JSON.parse(String(init?.body));
+      modelRequest = JSON.parse(messages.find((message: { role: string }) => message.role === 'user').content);
+      return modelFails ? new Response(null, { status: 503 }) : Response.json({
+        choices: [{ message: { content: JSON.stringify({ items: [{ index: 0, category: '外套', color: '米白色', price: 999 }] }) } }],
+      });
+    }
+    requests.push(url);
+    assert.equal(init?.redirect, 'manual');
+    if (url === 'https://m.tb.cn/h.product') {
+      return new Response(null, { status: 302, headers: { Location: 'https://item.taobao.com/item.htm?id=12345&tracking=ignored' } });
+    }
+    if (url === 'https://item.taobao.com/item.htm?id=12345') {
+      return new Response(`<meta content="白色衬衫 &amp; 亚麻" property="og:title"><meta property="og:image" content="//img.alicdn.com/jacket.png">`, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    if (url === 'https://img.alicdn.com/jacket.png') {
+      return new Response(Buffer.from(cover, 'base64'), { headers: { 'Content-Type': 'image/png' } });
+    }
+    if (url === 'https://m.tb.cn/h.no-public-page') {
+      return new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1:3550/private' } });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+  const preview = (taobao: unknown) => json('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ taobao }) });
+  const count = await db.wardrobeItem.count();
+  const text = 'https://m.tb.cn/h.product\n【淘宝】 https://m.tb.cn/h.no-public-page 「黑色外套」 点击链接打开\nhttps://m.tb.cn/h.no-public-page\n蓝色牛仔裤 ¥99.50';
+  const result = await preview({ text });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.drafts.map((draft: { name: string }) => draft.name), ['白色衬衫 & 亚麻', '黑色外套', '蓝色牛仔裤']);
+  assert.equal(result.body.drafts[0].cover, `data:image/png;base64,${cover}`);
+  assert.equal(result.body.drafts[0].price, undefined);
+  assert.equal(result.body.drafts[2].price, 99.5);
+  assert.equal(result.body.unreadLinks, 1);
+  assert.equal(result.body.missingCovers, 0);
+  assert.equal(requests.length, 5);
+  assert.ok(requests.every((url) => !url.includes('127.0.0.1') && !url.includes('tracking')));
+
+  const bookmark = await preview({ products: [
+    { title: '白色运动鞋', variant: '42 码', image: 'https://img.alicdn.com/jacket.png', displayPrice: 199 },
+    { title: '黑色短裙', variant: 'L', price: 87.55, image: 'https://img.alicdn.com.attacker.example/file.png' },
+  ] });
+  assert.equal(bookmark.status, 200);
+  assert.equal(bookmark.body.drafts[0].name, '白色运动鞋 · 42 码');
+  assert.equal(bookmark.body.drafts[0].displayPrice, 199);
+  assert.equal(bookmark.body.drafts[0].price, undefined);
+  assert.equal(bookmark.body.drafts[1].price, 87.55);
+  assert.equal(bookmark.body.drafts[1].cover, undefined);
+  assert.equal(requests.length, 6);
+  assert.equal(await db.wardrobeItem.count(), count);
+  assert.equal((await preview({ products: [{ title: '' }] })).status, 400);
+
+  await db.profile.update({ where: { id: 'local' }, data: { modelBase: 'https://model.example/v1' } });
+  try {
+    const text = '【淘宝】复制口令 SAMPLE123 「短版翻领」 打开淘宝';
+    const local = await preview({ text });
+    assert.equal(local.body.drafts[0].name, '短版翻领');
+    assert.equal(modelRequest, undefined);
+    const enriched = await preview({ text, useModel: true });
+    assert.deepEqual(modelRequest, [{ index: 0, name: '短版翻领' }]);
+    assert.equal(enriched.body.drafts[0].category, '外套');
+    assert.equal(enriched.body.drafts[0].color, '米白色');
+    assert.equal(enriched.body.drafts[0].price, undefined);
+    modelFails = true;
+    assert.deepEqual((await preview({ text, useModel: true })).body, local.body);
+  } finally {
+    await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
+  }
+});
+
 test('similarity hints allow all ten synthetic garments to be saved and read back', async () => {
   const items = Array.from({ length: 10 }, (_, index) => ({
     name: `试穿外套 ${index + 1}`, category: '外套', color: '米色', occasion: '通勤', season: '春秋',

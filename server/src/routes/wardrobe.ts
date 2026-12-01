@@ -9,6 +9,8 @@ import { coverUrl, photoData, readPhoto, removeUnusedPhoto, storePhoto } from '.
 import { currentMemberId } from '../requestContext.js';
 import { readSnapshot } from '../snapshot.js';
 import { blankDraft, draftsFromOrder } from '../wardrobePlan.js';
+import { importTaobao } from '../taobaoImport.js';
+import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../shared/taobaoImport.js';
 
 const CATEGORIES = ['上衣', '裤装', '裙装', '外套', '鞋包'];
 type ItemBody = { name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; price?: unknown };
@@ -175,6 +177,17 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
 
   app.post('/api/wardrobe/drafts', async (c) => {
     const body = await c.req.json();
+    if (body?.taobao !== undefined) {
+      const { text, products, useModel } = body.taobao ?? {};
+      const rows = taobaoProducts(products);
+      const validText = typeof text === 'string' && Boolean(text.trim()) && text.length <= MAX_TAOBAO_TEXT && products === undefined;
+      const validProducts = text === undefined && Array.isArray(products) && rows.length > 0 && rows.length === products.length && rows.length <= MAX_TAOBAO_ROWS;
+      if (!validText && !validProducts) return c.json({ error: 'invalid' }, 400);
+      const profile = useModel === true ? await db.profile.findUniqueOrThrow({ where: { id: 'local' } }) : null;
+      const config = profile?.modelBase ? { baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName } : null;
+      c.header('Cache-Control', 'private, no-store');
+      return c.json(await importTaobao(validText ? text : rows, config));
+    }
     if (typeof body?.text === 'string') return c.json({ drafts: draftsFromOrder(body.text) });
     const image = body?.image;
     if (!photoData(image)) return c.json({ error: 'invalid' }, 400);

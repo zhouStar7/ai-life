@@ -6,6 +6,7 @@ import { tripDateLabel, tripStatus, type TripDates } from '../../../shared/trips
 import { useStore } from '../store';
 import type { ItineraryDraft, Trip, TripChain } from '../types';
 import { Empty, Field, Modal, Progress, SpendCard } from '../components/ui';
+import { Select } from '../components/Select';
 
 export function TravelPage() {
   const store = useStore();
@@ -233,10 +234,7 @@ function TripSpend({ trip, month }: { trip: Trip; month: string }) {
         setMerchant('');
       }}>
         <div className="row-actions">
-          <select aria-label="费用种类" value={kind} onChange={(event) => setKind(event.target.value as '票务' | '食宿')}>
-            <option value="票务">票务</option>
-            <option value="食宿">食宿</option>
-          </select>
+          <Select label="费用种类" value={kind} onValueChange={(value) => setKind(value as '票务' | '食宿')} options={[{ value: '票务', label: '票务' }, { value: '食宿', label: '食宿' }]} />
           <input aria-label="金额" inputMode="decimal" type="number" min="0.01" step="0.01" placeholder="金额" value={amount} onChange={(event) => setAmount(event.target.value)} />
           <input aria-label="商户" placeholder="商户" value={merchant} onChange={(event) => setMerchant(event.target.value)} />
           <button type="submit" disabled={store.saving} className="btn-ghost small">记到这趟</button>

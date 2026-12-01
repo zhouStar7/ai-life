@@ -1,21 +1,24 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
 import { monthExpenses, share, sumAmount, todayLabel, yuan } from '../format';
-import { defaultSpendingMonth } from '../../../shared/spending';
+import { defaultSpendingMonth, isMonth } from '../../../shared/spending';
 import { tripStatus } from '../../../shared/trips';
 import { useStore } from '../store';
 import { useAuth } from '../auth';
 import { SPEND_TAGS } from '../types';
 import { Icon } from '../components/Icon';
 import { Progress } from '../components/ui';
+import '../components/arrange-cat.css';
 
 export function OverviewPage({ onArrange }: { onArrange: () => void }) {
   const store = useStore();
   const { session } = useAuth();
   const navigate = useNavigate();
   const today = useLocalDate();
-  const period = defaultSpendingMonth(today, store.demoMode);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const period = selectedMonth ?? defaultSpendingMonth(today, store.demoMode);
   const expenses = monthExpenses(store.expenses, undefined, period);
   const total = sumAmount(expenses);
   const left = store.budgets.total - total;
@@ -98,7 +101,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
         <div className="hero-copy">
           <h2 id="daily-heading">AI 生活安排</h2>
           <p>从今天穿什么，到下一趟出发。</p>
-          <button type="button" aria-haspopup="dialog" onClick={onArrange}><Icon name="spark" /> 帮我安排今天 <span aria-hidden="true">→</span></button>
+          <button type="button" className="overview-arrange" aria-haspopup="dialog" onClick={onArrange}><Icon name="spark" /> 帮我安排今天 <span aria-hidden="true">→</span></button>
         </div>
         <button type="button" className="today-note" onClick={() => navigate('/wardrobe')} aria-label="查看今日穿搭">
           <span className="today-note-head"><span>今日穿搭</span><Icon name="wardrobe" /></span>
@@ -145,10 +148,10 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
           ))}
         </article>
         <article className="card overview-budget">
-          <header className="overview-section-head"><h2>生活账本</h2><time dateTime={period}>{period.replace('-', ' 年 ')} 月</time></header>
-          <p className="budget-label muted">本月累计支出</p>
+          <header className="overview-section-head"><h2>生活账本</h2><input type="month" aria-label="选择账本月份" value={period} onChange={(event) => { if (isMonth(event.target.value)) setSelectedMonth(event.target.value); }} /></header>
+          <p className="budget-label muted">{period === today.slice(0, 7) ? '本月' : `${period.replace('-', ' 年 ')} 月`}累计支出</p>
           <p className="stat"><strong>{yuan(total)}</strong></p>
-          <p className="muted">{store.budgets.total > 0 ? `预算还剩 ${yuan(Math.max(0, left))} / ${yuan(store.budgets.total)}` : '还没设月预算'}</p>
+          <p className="muted">{store.budgets.total > 0 ? `对照当前月预算，还剩 ${yuan(Math.max(0, left))} / ${yuan(store.budgets.total)}` : '还没设月预算'}</p>
           {store.budgets.total > 0 && <Progress value={total} max={store.budgets.total} />}
           <div className="legend">
             {SPEND_TAGS.map((tag) => {
@@ -164,6 +167,13 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
           <button type="button" className="btn-text" onClick={() => navigate(budgetUrl)}>查看完整账本 <span aria-hidden="true">→</span></button>
         </article>
       </div>
+      <button type="button" className="arrange-cat" aria-haspopup="dialog" onClick={onArrange}>
+        <span className="arrange-cat-art" aria-hidden="true">
+          <span className="arrange-cat-portrait" />
+          <span className="arrange-cat-question">?</span>
+        </span>
+        <span className="arrange-cat-label">今天安排</span>
+      </button>
     </div>
   );
 }

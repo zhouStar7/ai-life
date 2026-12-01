@@ -46,16 +46,36 @@ export function planFromModel(text: string, content: string, adoptedTips: string
   const demoFallback = demo && intent === 'cross' && !coversCross(modelActions);
   const actions = demoFallback ? crossActions() : modelActions;
   const href = typeof parsed?.href === 'string' && ROUTES.includes(parsed.href) ? parsed.href : intentHref(intent);
-  const lines = Array.isArray(parsed?.lines) ? parsed.lines.filter((line): line is string => typeof line === 'string' && line.trim().length > 0) : [];
+  const lines = normalizeLines(parsed?.lines);
   const key = intentKey(intent);
   return {
     key,
-    title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : '今天的安排',
+    title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 30) : '今天的安排',
     lines: lines.length > 0 ? lines : demoFallback ? DEFAULT_LINES[intent] : ['暂无可展示的建议。'],
     href,
     actions,
     adopted: adoptedTips.includes(key),
   };
+}
+
+export function planIsUsable(content: string) {
+  const parsed = extract(content);
+  return parsed !== null && normalizeLines(parsed.lines).length > 0;
+}
+
+function normalizeLines(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const line = item.trim();
+    if (!line || seen.has(line)) continue;
+    seen.add(line);
+    lines.push(line.slice(0, 120));
+    if (lines.length >= 6) break;
+  }
+  return lines;
 }
 
 function coversCross(actions: Action[]) {

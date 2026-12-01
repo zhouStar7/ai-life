@@ -1,0 +1,203 @@
+.model-connection {
+  --model-space: 16px;
+  display: grid;
+  gap: var(--model-space);
+  overflow-wrap: anywhere;
+}
+
+.model-connection :is(.model-header, .model-picker-head, .model-footer, .model-picker-footer) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.model-connection :is(.model-header, .model-picker-head, .model-footer) > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.model-connection h3 {
+  margin-bottom: 4px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.model-connection :is(.model-detail, .model-result, .model-read-only, .model-saved-details) {
+  color: var(--text-sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.model-connection [data-tone='error'] {
+  color: var(--text-main);
+  font-weight: 650;
+}
+
+.model-connection [data-tone='success'] {
+  color: var(--primary-text);
+  font-weight: 650;
+}
+
+.model-connection .model-tag {
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-inner);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.model-connection .model-tag[data-tone='success'] {
+  background: var(--primary-badge-bg);
+}
+
+.model-connection .model-form {
+  display: grid;
+  gap: var(--model-space);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.model-connection :is(.model-service-fields, .model-probes, .model-search-row) {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.model-connection .model-service-fields > div > p {
+  margin-top: 4px;
+}
+
+.model-connection :is(.model-picker, .model-checks) {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: var(--model-space);
+  border: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius-box) * 0.75);
+}
+
+.model-connection .model-picker {
+  background: var(--bg-inner);
+}
+
+.model-connection .model-picker-head {
+  align-items: center;
+}
+
+.model-connection .model-catalogue {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-connection .model-search-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.model-connection .model-filter {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.model-connection .model-filter input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: inherit;
+}
+
+.model-connection .model-picker-footer {
+  align-items: center;
+}
+
+.model-connection .model-picker-footer:empty {
+  display: none;
+}
+
+.model-connection .model-selection {
+  flex: 1 1 240px;
+}
+
+.model-connection .model-selection strong {
+  color: var(--text-main);
+}
+
+.model-connection .model-probe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 8px 12px;
+}
+
+.model-connection .model-probe .model-result {
+  flex: 1 1 160px;
+}
+
+.model-connection .model-footer {
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.model-connection .model-saved-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 8px 0 0;
+}
+
+.model-connection .model-saved-details div {
+  min-width: 0;
+}
+
+.model-connection .model-saved-details dt {
+  font-weight: 650;
+}
+
+.model-connection .model-saved-details dd {
+  margin: 0;
+}
+
+.model-connection :is(.field input, .field select, button) {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.model-connection :is(.field input, .field select, .model-filter input):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.model-connection .btn-ghost:not(:disabled):hover {
+  border-color: var(--border-focus);
+}
+
+@media (max-width: 680px) {
+  .model-connection :is(.model-service-fields, .model-search-row, .model-probes) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .model-connection .model-search-row {
+    gap: 4px;
+  }
+
+  .model-connection .field :is(input, select) {
+    font-size: 16px;
+  }
+
+  .model-connection .model-footer > button {
+    width: 100%;
+  }
+}

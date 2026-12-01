@@ -111,6 +111,48 @@ test('model plan adopts outfit, meal, away scene, packing and travel expense onc
   }
 });
 
+test('generated arrangements are recorded and adoption marks the record', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes('chat/completions')) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '{"title":"降温天：风衣加蛋白午餐","lines":["衣：米色风衣配白衬衫。","食：午餐补 45g 蛋白质。"],"href":"/wardrobe","actions":[{"type":"adopt_outfit","itemIds":["w3"]}]}' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return original(input, init);
+  };
+
+  try {
+    const arranged = await json('/api/agent/arrange', { method: 'POST', body: JSON.stringify({ text: '今天穿什么' }) });
+    assert.equal(arranged.status, 200);
+    assert.ok(typeof arranged.body.id === 'string' && arranged.body.id.startsWith('plan-'));
+    assert.equal(arranged.body.title, '降温天：风衣加蛋白午餐');
+    assert.equal(arranged.body.lines.length, 2);
+
+    const listed = await json('/api/agent/arrangements?limit=8');
+    assert.equal(listed.status, 200);
+    const record = listed.body.items.find((item: { id: string }) => item.id === arranged.body.id);
+    assert.ok(record);
+    assert.equal(record.title, '降温天：风衣加蛋白午餐');
+    assert.deepEqual(record.lines, ['衣：米色风衣配白衬衫。', '食：午餐补 45g 蛋白质。']);
+    assert.equal(record.href, '/wardrobe');
+    assert.equal(record.key, 'outfit');
+    assert.equal(record.adopted, false);
+    assert.ok(typeof record.at === 'string' && record.at.length > 0);
+
+    const adopted = await json('/api/agent/adopt', {
+      method: 'POST',
+      body: JSON.stringify({ key: arranged.body.key, actions: arranged.body.actions, arrangementId: arranged.body.id }),
+    });
+    assert.equal(adopted.status, 200);
+    const marked = (await json('/api/agent/arrangements?limit=8')).body.items.find((item: { id: string }) => item.id === arranged.body.id);
+    assert.equal(marked.adopted, true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('weather refresh records the city, source and last successful update', async () => {
   const original = globalThis.fetch;
   let failed = false;

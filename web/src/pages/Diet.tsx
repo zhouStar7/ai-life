@@ -119,7 +119,7 @@ export function DietPage() {
             <div className="week">
               {week.map((day) => (
                 <div className="week-col" key={day.date} title={`${day.date} · ${day.kcal} kcal`} aria-label={`${day.date}，${day.kcal} 千卡`}>
-                  <b style={{ height: `${Math.max(6, (day.kcal / peak) * 100)}%`, background: store.targets.kcal > 0 && day.kcal > store.targets.kcal ? '#d97706' : undefined }} />
+                  <b style={{ height: `${Math.max(6, (day.kcal / peak) * 100)}%`, background: store.targets.kcal > 0 && day.kcal > store.targets.kcal ? 'var(--warning)' : undefined }} />
                   <span>{day.label}</span>
                 </div>
               ))}
@@ -136,8 +136,8 @@ export function DietPage() {
                 <div className="nutrition-summary">
                   <div className="ring-wrap" aria-hidden="true">
                     <svg viewBox="0 0 100 100">
-                      <circle cx="50" cy="50" r="42" fill="none" stroke="#eee2cf" strokeWidth="10" />
-                      <circle cx="50" cy="50" r="42" fill="none" stroke="#d97706" strokeWidth="10" strokeLinecap="round" strokeDasharray={264} strokeDashoffset={264 * (1 - Math.min(1, totals.kcal / store.targets.kcal))} />
+                      <circle cx="50" cy="50" r="42" fill="none" stroke="var(--bg-inner)" strokeWidth="10" />
+                      <circle cx="50" cy="50" r="42" fill="none" stroke="var(--primary)" strokeWidth="10" strokeLinecap="round" strokeDasharray={264} strokeDashoffset={264 * (1 - Math.min(1, totals.kcal / store.targets.kcal))} />
                     </svg>
                     <div className="ring-label"><strong>{totals.kcal}</strong><span className="muted">/ {store.targets.kcal}</span></div>
                   </div>

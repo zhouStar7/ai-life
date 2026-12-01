@@ -1,0 +1,19 @@
+.account-trigger:focus-visible,.palette-entry:focus-visible,.account-popover a:focus-visible,.account-popover button:focus-visible { outline:2px solid var(--border-focus, #50785c); outline-offset:2px; }
+.palette-search input { width:100%; min-height:48px; font-size:16px; }
+.palette-announcement { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0, 0, 0, 0); white-space:nowrap; border:0; }
+.palette-results { max-height:min(52vh, 430px); overflow-y:auto; margin-top:12px; }
+.palette-results h3 { margin:14px 8px 6px; color:var(--text-muted, #666); font-size:12px; font-weight:600; }
+.palette-entry { display:flex; width:100%; min-height:44px; align-items:center; justify-content:space-between; gap:16px; border:0; border-radius:8px; padding:9px 10px; background:transparent; color:inherit; text-align:left; cursor:pointer; }
+.palette-entry.selected,.palette-entry:hover { background:var(--primary-badge-bg, #edf2ec); }
+.palette-entry small { color:var(--text-muted, #666); text-align:right; }
+.palette-empty,.palette-hint { color:var(--text-muted, #666); font-size:13px; }
+.palette-hint { margin:12px 8px 0; }
+.account-menu { position:relative; min-width:0; }
+.account-trigger { border:0; padding:0; background:transparent; color:inherit; cursor:pointer; text-align:left; }
+.account-popover { position:absolute; z-index:30; width:220px; max-width:calc(100vw - 24px); padding:8px; border:1px solid var(--border-subtle, #ddd); border-radius:12px; background:var(--bg-card, #fff); box-shadow:0 12px 36px #0002; }
+.account-mobile .account-popover { bottom:auto; top:calc(100% + 8px); left:auto; right:0; }
+.account-summary { padding:8px 10px 10px; overflow-wrap:anywhere; }
+.account-summary small { display:block; color:var(--text-muted, #666); }
+.account-popover a,.account-popover button { display:block; width:100%; min-height:44px; border:0; border-radius:8px; padding:11px 10px; background:transparent; color:inherit; text-align:left; text-decoration:none; font:inherit; cursor:pointer; }
+.account-popover a:hover,.account-popover button:hover { background:var(--primary-badge-bg, #edf2ec); }
+@media (max-width: 700px) { .palette-hint { display:none; } }

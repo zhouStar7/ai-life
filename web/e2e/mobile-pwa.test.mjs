@@ -19,8 +19,13 @@ const hints = { owner: 'a'.repeat(64), second: 'b'.repeat(64) };
 test('production PWA serves a read-only packing list on a disconnected phone viewport', async t => {
   const outDir = await mkdtemp(join(tmpdir(), 'ai-life-pwa-'));
   await build({ root, build: { outDir }, logLevel: 'error' });
+  let wardrobeNavigations = 0;
   const server = await preview({ root, build: { outDir }, preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error', plugins: [{
     name: 'synthetic-api', configurePreviewServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === '/wardrobe' && req.headers['sec-fetch-mode'] === 'navigate') wardrobeNavigations += 1;
+        next();
+      });
       server.middlewares.use('/api', (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
@@ -62,6 +67,13 @@ test('production PWA serves a read-only packing list on a disconnected phone vie
   await page.getByRole('heading', { name: '今日概览' }).waitFor();
   assert.ok(await fits(), 'overview fits the viewport');
   await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await page.goto(`${origin}/wardrobe`);
+  const wardrobeActions = page.locator('.page-head').getByRole('button');
+  await wardrobeActions.first().waitFor();
+  assert.deepEqual(await wardrobeActions.allTextContents(), ['拍照录入', '粘贴订单', '添加单品']);
+  await page.reload();
+  await wardrobeActions.first().waitFor();
+  assert.equal(wardrobeNavigations, 2, 'controlled online visits request a fresh wardrobe document');
   await page.goto(`${origin}/diet`);
   await page.getByTestId('add-meal').click();
   await page.getByRole('dialog').waitFor();

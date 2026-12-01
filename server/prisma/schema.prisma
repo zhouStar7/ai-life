@@ -50,6 +50,22 @@ model ActionRun {
   detail      String @default("")
 }
 
+model Arrangement {
+  id        String   @id
+  memberId  String   @default("local")
+  date      String
+  request   String
+  key       String
+  title     String
+  lines     String   @default("[]")
+  href      String   @default("/")
+  actions   String   @default("[]")
+  adopted   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([memberId, createdAt])
+}
+
 model MemberState {
   memberId        String  @id
   suggestionIndex Int     @default(0)

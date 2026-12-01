@@ -21,5 +21,14 @@ self.addEventListener('fetch', event => {
   const navigation = event.request.mode === 'navigate' && pages.includes(url.pathname);
   const path = navigation ? '/index.html' : url.pathname;
   if (!shellFiles.includes(path)) return;
-  event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(path)) ?? fetch(event.request)));
+  const readCached = async () => (await caches.open(cacheName)).match(path);
+  if (navigation) {
+    event.respondWith(fetch(event.request).catch(async error => {
+      const cached = await readCached();
+      if (cached) return cached;
+      throw error;
+    }));
+    return;
+  }
+  event.respondWith(readCached().then(cached => cached ?? fetch(event.request)));
 });
