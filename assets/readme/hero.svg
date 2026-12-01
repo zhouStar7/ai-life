@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-labelledby="title description">
+  <title id="title">AI Life · 生活管家</title>
+  <desc id="description">宣纸色标题配深青工作台。衣橱、饮食、家居和出行四枚图标汇入支出账本。</desc>
+
+  <rect width="1200" height="260" rx="24" fill="#f7f6f0"/>
+  <path d="M511 0h665a24 24 0 0 1 24 24v212a24 24 0 0 1-24 24H511z" fill="#0c292e"/>
+  <rect x=".5" y=".5" width="1199" height="259" rx="23.5" fill="none" stroke="#828c83" stroke-opacity=".45"/>
+
+  <g font-family="system-ui, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif">
+    <text x="58" y="128" fill="#0c292e" font-size="94" font-weight="750" letter-spacing="-5">AI Life</text>
+    <text x="63" y="192" fill="#08757b" font-size="46" font-weight="650" letter-spacing="4">生活管家</text>
+  </g>
+
+  <g fill="none" stroke="#54787a" stroke-width="2">
+    <path d="M617 126v41a10 10 0 0 0 10 10h424a10 10 0 0 0 10-10v-41"/>
+    <path d="M722 126v51m105-51v51m105-51v51"/>
+    <path d="M617 31v14m105-14v14m105-14v14m105-14v14" opacity=".5"/>
+  </g>
+  <g fill="#a2cdca">
+    <circle cx="617" cy="177" r="3.5"/><circle cx="722" cy="177" r="3.5"/>
+    <circle cx="827" cy="177" r="3.5"/><circle cx="932" cy="177" r="3.5"/>
+  </g>
+
+  <rect x="577" y="45" width="80" height="80" rx="17" fill="#f0e7e0"/>
+  <rect x="682" y="45" width="80" height="80" rx="17" fill="#e4ebe2"/>
+  <rect x="787" y="45" width="80" height="80" rx="17" fill="#efe9dc"/>
+  <rect x="892" y="45" width="80" height="80" rx="17" fill="#e2eaed"/>
+  <rect x="1011" y="45" width="100" height="80" rx="17" fill="#c9e6df"/>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.1">
+    <path d="m596 79 12-10a10 10 0 0 0 18 0l12 10-7 9-5-3v16h-18V85l-5 3z" stroke="#805b47"/>
+    <path d="M702 84h40a18 18 0 0 1-18 17h-4a18 18 0 0 1-18-17Zm14-7c-5-4 5-6 0-10m11 10c-5-4 5-6 0-10" stroke="#3f6844"/>
+    <path d="m807 83 20-15 20 15m-35-3v21h30V80m-19 21V89h8v12" stroke="#926223"/>
+    <path d="M932 66c2 0 3 2 3 4v11l15 7v4l-15-3v8l5 4v3l-8-2-8 2v-3l5-4v-8l-15 3v-4l15-7V70c0-2 1-4 3-4Z" stroke="#32647c"/>
+    <path d="M1043 98V74a4 4 0 0 1 4-4h26a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4h-26a4 4 0 0 1-4-4Zm9-18h15m-15 8h15m-15 7h9" stroke="#08757b"/>
+  </g>
+  <g fill="#e2eeea" font-family="system-ui, -apple-system, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="600" text-anchor="middle">
+    <text x="617" y="225">衣</text>
+    <text x="722" y="225">食</text>
+    <text x="827" y="225">住</text>
+    <text x="932" y="225">行</text>
+    <text x="1061" y="225">支出</text>
+  </g>
+</svg>

@@ -1,101 +1,84 @@
-# AI Life · 生活管家
+<h1><img src="assets/readme/hero.svg" alt="AI Life · 生活管家" width="1200" /></h1>
 
-AI 生活管家工作台：从**衣食住行**四个维度管理日常生活，并按模块统计支出。
+AI Life 是一个本机运行的生活工作台。每天在同一页看穿搭、饮食、家居、行程和预算，也可以用一句话生成跨模块的安排，核对后再采纳。
 
-本仓库沉淀产品需求说明与 UI 设计稿（高保真草图）。
+[快速体验](#快速体验) · [功能一览](#功能一览) · [个人模式](#个人模式) · [Docker 部署](#docker-部署) · [项目文档](#项目文档)
 
-## 仓库结构
+![AI Life 演示模式的今日概览，包含天气与穿搭、衣食住行卡片、AI 建议和本月账本](assets/readme/overview.webp)
 
+*「今日概览」实机截图，使用演示数据。*
+
+## 快速体验
+
+在 macOS 或 Linux 上安装 Node.js 24 和 npm，然后运行：
+
+```sh
+git clone https://github.com/zhouStar7/ai-life.git
+cd ai-life
+npm run setup
+npm run dev:demo
 ```
-docs/                 需求与设计规范、可行性分析报告
-designs/              静态原型稿（PNG）
-ai-life-designs/      多视觉风格高保真交互原型（HTML + Tailwind + Lucide）
-web/                  可运行演示（今日概览与衣食住行支）
-server/               本机接口与 SQLite（阶段一持久化；阶段二识衣与账单导入；阶段三家居与行程）
-```
 
-## 产品导航
+打开 [127.0.0.1:1118](http://127.0.0.1:1118)。演示库会自动填充示例数据，无需登录或配置模型。按 Ctrl+C 可同时停止页面和 API。
 
-`今日概览` → `衣橱` → `饮食` → `家居` → `出行` → `支出统计` → `设置`
+在顶栏点「今天想安排什么？」，选中「今天上海降温下雨，我要去参加一个技术交流会」。演示会给出雨天穿搭、午餐、离家场景、行李和差旅预算建议。顶栏搜索也可以用 ⌘K 或 Ctrl+K 打开。
 
-## 交互设计稿（HTML 原型）
+## 功能一览
 
-详见 [`ai-life-designs/README.md`](ai-life-designs/README.md)：
+| 模块 | 可以做什么 |
+| --- | --- |
+| **衣 · 衣橱** | 根据天气看穿搭建议，从订单文字或照片生成衣物草稿，保存前检查相似单品。 |
+| **食 · 饮食** | 从常用餐食或一句话估算开始，核对份量后记餐，查看热量和营养目标。 |
+| **住 · 家居** | 接入 Home Assistant 后同步设备、绑定场景。确认设备动作后可逐项查看执行结果。 |
+| **行 · 出行** | 从铁路短信或航班邮件生成行程草稿，复用打包模板，集中查看穿搭、行李和预算。 |
+| **支 · 支出** | 按月份和衣食住行分类统计，金额精确到分。导入微信或支付宝 CSV 时先核对重复和待补全项，再确认入账。 |
 
-| 模块 | 设计稿文件 | 视觉风格 | 说明 |
-|------|-----------|----------|------|
-| **画廊索引** | [ai-life-designs/index.html](ai-life-designs/index.html) | Editorial 画廊风 | 视觉索引与多风格导览 |
-| **衣 · 衣橱** | [ai-life-designs/wardrobe.html](ai-life-designs/wardrobe.html) | 时尚杂志编辑风 | 衬线版式、胶囊穿搭、象牙白底 |
-| **食 · 饮食** | [ai-life-designs/diet.html](ai-life-designs/diet.html) | 暖阳有机风 | 奶油色底、卡路里平衡环、轻量记录 |
-| **住 · 家居** | [ai-life-designs/home.html](ai-life-designs/home.html) | 深色中控面板 | 状态呼吸灯、传感器监控、全屋联动 |
-| **行 · 出行** | [ai-life-designs/travel.html](ai-life-designs/travel.html) | 瑞士国际主义 | 12 列严网格、机票票据质感、行程清单 |
-| **支 · 支出** | [ai-life-designs/spending.html](ai-life-designs/spending.html) | 暗夜极客仪表盘 | JetBrains Mono 等宽字系、单一青色强调 |
-| **综合工作台** | [ai-life-designs/ai-life-redesign.html](ai-life-designs/ai-life-redesign.html) | 多主题切换 (宋式/极客/北欧等) | 跨域协同引擎、⌘K 全局 Omni Agent |
+在「设置」配置 Ollama 或 OpenAI 兼容模型后，可使用自由文本安排、照片识衣和账单截图识别。发送前界面会显示处理位置。自由文本安排会把输入和衣食住行支摘要发送到所配置的模型，按下「采纳」才应用建议。涉及 Home Assistant 的设备操作需要单独确认。
 
-## 设计稿一览（静态切图）
+## 个人模式
 
-| 页面 | 文件 |
-|------|------|
-| 今日概览 | [designs/overview/01-today-overview.png](designs/overview/01-today-overview.png) |
-| 衣橱 | [designs/modules/02-wardrobe.png](designs/modules/02-wardrobe.png) |
-| 饮食 | [designs/modules/03-diet.png](designs/modules/03-diet.png) |
-| 家居 | [designs/modules/04-smart-home.png](designs/modules/04-smart-home.png) |
-| 出行 | [designs/modules/05-travel.png](designs/modules/05-travel.png) |
-| 支出统计 | [designs/spending/06-expense-stats.png](designs/spending/06-expense-stats.png) |
+在同一个仓库根目录运行 `npm run dev`，打开 [127.0.0.1:1117](http://127.0.0.1:1117) 并创建管理员账号。管理员可添加成员。衣橱、饮食、行程和账单按成员隔离，天气、模型和 Home Assistant 配置由管理员维护。
 
-## 文档
+| 模式 | 页面端口 | API 端口 | SQLite 数据库 |
+| --- | --- | --- | --- |
+| 演示 `npm run dev:demo` | `1118` | `8788` | `server/data/demo.sqlite` |
+| 个人 `npm run dev` | `1117` | `8787` | `server/data/personal.sqlite` |
 
-- [项目可行性深度分析报告](docs/feasibility-analysis.md)
-- [二级页需求说明](docs/requirements.md)
-- [视觉与导航规范](docs/design-system.md)
-- [支出分类口径](docs/spending-taxonomy.md)
-
-## 运行演示
-
-在 macOS 或 Linux 的项目根目录使用 Node.js 24 和 npm。首次使用或更新代码后，运行 `npm run setup` 安装锁定依赖并生成数据库客户端，随后选择工作台。
-
-| 命令 | 页面 | 首次运行 |
-| --- | --- | --- |
-| `npm run dev` | `http://127.0.0.1:1117` | 使用个人库 `server/data/personal.sqlite`，首次打开时创建管理员账号 |
-| `npm run dev:demo` | `http://127.0.0.1:1118` | 使用独立演示库 `server/data/demo.sqlite`，自动写入示例数据，无需登录 |
-
-启动器等待本机 API 就绪后启动页面。按 Ctrl+C 可同时停止前后端。两个模式使用不同的页面端口隔离浏览器缓存，API 端口分别为 8787 和 8788。个人模式下，管理员可以在设置中添加成员，每个成员有独立的衣橱、饮食、行程和账单。天气、模型与 Home Assistant 配置由管理员维护。顶栏搜索支持 ⌘K / Ctrl+K。
+两个模式默认只监听本机回环地址。手机安装和离线打包清单需要手机可访问的受控 HTTPS 地址和生产构建，步骤见[手机安装与离线打包清单](docs/mobile-pwa.md)。
 
 ### 备份、恢复与旧库迁移
 
-升级前创建备份。下面的备份文件名可替换为自己的私有备份路径，数据库可能包含模型密钥和家居令牌。
+升级前先备份个人库。备份可能包含模型密钥和家居令牌，请保存在私有位置。
 
 ```sh
 npm run db:backup -- server/data/personal.sqlite server/data/personal-backup.sqlite
 ```
 
-旧版本使用 `server/data/ai-life.sqlite`。在启动新个人库前，把旧库备份并恢复到新路径，再用 `npm run dev` 打开，核对流水、衣物和行程数量。
+旧版本使用 `server/data/ai-life.sqlite`。首次启动新个人库前，先备份旧库，再恢复到新路径。启动后核对流水、衣物和行程数量。
 
 ```sh
 npm run db:backup -- server/data/ai-life.sqlite server/data/legacy-backup.sqlite
 npm run db:restore -- server/data/legacy-backup.sqlite server/data/personal.sqlite
 ```
 
-目标库已存在时，先关闭使用该库的服务，再在恢复命令末尾追加 `--replace`。恢复工具会保存替换前的回滚副本并输出路径。需要回滚时，停止服务，把该副本作为恢复命令的源文件。
+目标库已存在时，先停止使用该库的服务，再在恢复命令末尾加 `--replace`。工具会输出替换前的回滚副本路径。需要回滚时，停止服务并以该副本为源文件恢复。
 
-若从旧分支升级，启动时会迁移原有个人记录及成员数据。旧版 `xingyu` 账号仍使用公开默认密码时，启动会使该凭据和该账号的旧会话失效。为该账号设置新密码，可以在个人模式启动时提供 `AI_LIFE_LEGACY_PASSWORD`（6–72 个字符且不同于旧默认密码）。完成后可从启动环境中移除此变量。已使用自定义密码的账号可以照常登录。
+从旧分支升级时，启动会迁移原有个人记录和成员数据。若旧版 `xingyu` 账号仍使用公开默认密码，启动会使旧凭据和会话失效。可在个人模式启动时设置 `AI_LIFE_LEGACY_PASSWORD` 为 6–72 个字符的新密码，迁移后移除此变量。已使用自定义密码的账号照常登录。
 
-## 日常使用
+## Docker 部署
 
-- **饮食和衣橱**支持手工记录。记餐可从常用餐食或一句话估算开始，核对份量后入账。衣物可通过订单文字和照片进入可编辑草稿，保存前提示相似单品。
-- **支出**按选定月份统计，金额精确到分。微信和支付宝 CSV 可直接导入。预览标出重复、疑似重复和待补全项，确认后展示导入回执。照片识衣和账单截图在设置里配置模型后可用，发送前会显示处理位置。
-- **出行**可从铁路短信和航班邮件生成可编辑草稿。保存后可复用打包模板，准备页集中预览穿搭、打包和预算。离家设备操作在独立确认后执行。
-- **设置**提供模型发现、文字和图片诊断，以及城市天气刷新。Home Assistant 可先同步设备、绑定场景，再选择测试设备。设备动作确认后显示各项执行结果。
+安装 Docker Engine 和 Docker Compose v2 后，在项目根目录运行以下命令。
 
-## 扩展与试用
+```sh
+docker compose up --build -d --wait
+```
 
-- [优化方案和分期验收](docs/optimization-plan.md)
-- [手机安装与离线打包清单](docs/mobile-pwa.md)
-- [iOS 快捷指令记餐](docs/ios-meal-shortcut.md)
-- [只读 MCP 服务](server/mcp/README.md)
+打开 [127.0.0.1:1117](http://127.0.0.1:1117) 创建首个账号。SQLite 数据保存在命名卷，可随容器重建保留。端口配置、宿主机 Ollama、HTTPS 访问和数据迁移见 [Docker 部署指南](docs/docker.md)。
 
-## 视觉基准（摘要）
+## 项目文档
 
-- 主色青绿 `#0D9488`
-- 页面底 `#F8FAFC`，白卡片约 12px 圆角
-- 顶栏：全局搜索（⌘K）+「今天想安排什么？」AI 入口
+工作台前端使用 React、TypeScript 和 Vite。本机 API 使用 Hono，通过 Prisma 读写 SQLite。
+
+- **产品与设计** · [功能需求](docs/requirements.md) · [视觉与导航规范](docs/design-system.md) · [静态设计稿](designs/README.md) · [交互原型](ai-life-designs/README.md)
+- **使用与集成** · [iOS 快捷指令记餐](docs/ios-meal-shortcut.md) · [只读 MCP 服务](server/mcp/README.md) · [支出分类口径](docs/spending-taxonomy.md)
+- **项目记录** · [优化方案和分期验收](docs/optimization-plan.md) · [可行性分析](docs/feasibility-analysis.md)
