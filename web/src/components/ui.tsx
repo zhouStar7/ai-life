@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { monthExpenses, sumAmount, yuan } from '../format';
 import { useStore } from '../store';
@@ -86,7 +87,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     };
   }, [previousFocus]);
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={saving ? undefined : onClose}>
       <div className="modal" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
         <header>
@@ -96,7 +97,8 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         <SaveStatus compact />
         <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>{children}</fieldset>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -6,6 +6,7 @@ import { readSnapshot } from '../snapshot.js';
 import { localDate } from '../localDate.js';
 import { pickRecipe } from '../dietPlan.js';
 import { planOutfit } from '../wardrobePlan.js';
+import { inferIngredientCategory, normalizeIngredientName, normalizeUnit } from '../../../shared/diet.js';
 import { currentMemberId } from '../requestContext.js';
 import type { Action } from './actions.js';
 
@@ -20,7 +21,7 @@ export async function adopt(db: PrismaClient, key: string | undefined, actions: 
     let { outfitAdopted, activeTripId } = state;
     const results: ActionResult[] = [];
     for (const action of batch) {
-      if (action.type === 'apply_scene') {
+      if (action.type === 'apply_scene' || action.type === 'control_home' || action.type === 'trigger_script') {
         results.push({ type: action.type, status: 'skipped', error: 'confirmation_required' });
         continue;
       }
@@ -53,7 +54,31 @@ function actionId(prefix: string, id: string | undefined, memberId: string | nul
   return `${prefix}-${createHash('sha256').update(JSON.stringify([memberId, id])).digest('hex')}`;
 }
 
-async function applyAction(tx: Prisma.TransactionClient, action: Exclude<Action, { type: 'apply_scene' }>, memberId: string | null) {
+async function applyAction(
+  tx: Prisma.TransactionClient,
+  action: Exclude<Action, { type: 'apply_scene' | 'control_home' | 'trigger_script' }>,
+  memberId: string | null,
+) {
+  if (action.type === 'add_shopping_item') {
+    const normalized = normalizeIngredientName(action.name) || action.name.toLowerCase();
+    const existing = await tx.shoppingItem.findFirst({ where: { normalizedName: normalized, status: { not: 'bought' } } });
+    if (existing) return false;
+    const unit = normalizeUnit(action.unit ?? '');
+    const qty = action.quantity ?? null;
+    await tx.shoppingItem.create({
+      data: {
+        id: uid('si'),
+        name: action.name,
+        normalizedName: normalized,
+        category: inferIngredientCategory(action.name),
+        quantity: qty,
+        unit,
+        rawAmount: qty !== null ? `${qty}${unit}` : '1份',
+        status: 'need_buy',
+      },
+    });
+    return true;
+  }
   if (action.type === 'adopt_outfit') {
     const ids = [...new Set(action.itemIds)];
     const items = await tx.wardrobeItem.count({ where: { id: { in: ids } } });

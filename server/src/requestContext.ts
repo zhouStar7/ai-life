@@ -10,6 +10,7 @@ export function currentMemberId() {
 
 const privateModels = new Set([
   'memberState', 'wardrobeItem', 'wardrobePhoto', 'outfit', 'meal', 'recipe', 'nutritionTarget',
+  'dietPhoto', 'mealPlan', 'pantryItem', 'shoppingItem',
   'trip', 'expense', 'billImport', 'budget', 'notice', 'packingTemplate', 'quickMealDraft',
 ]);
 

@@ -8,6 +8,7 @@ import { HomeConfirmation, type HomePreview, type HomeResult } from './component
 import { uid } from './format';
 import { planOutfit } from './wardrobePlan';
 import { localOrderPreview, type ImportPreview } from './wardrobeImport';
+import { buildShoppingDiff, inferIngredientCategory, normalizeIngredientName, normalizeUnit } from '../../shared/diet';
 import type { TaobaoProduct } from '../../shared/taobaoImport';
 import {
   SEED_ALERTS,
@@ -30,15 +31,27 @@ import type {
   ClothingDraft,
   Expense,
   HomeAlert,
+  HomeAreaView,
+  HomeControlLogView,
+  HomeEntityView,
   HomeLink,
+  PreferenceSafety,
+  PreferenceVisibility,
   ItineraryDraft,
   Meal,
+  MealPlan,
   NoticePrefs,
   NutritionTarget,
   PackingTemplate,
+  PantryItem,
+  PhotoMealDraft,
+  PhotoMealResult,
   Outfit,
   Recipe,
+  RecipeImportPreview,
+  RecipeIngredient,
   SceneName,
+  ShoppingItem,
   Toast,
   Trip,
   TripChain,
@@ -65,6 +78,9 @@ interface StoreValue {
   activeOutfitId: string | null;
   meals: Meal[];
   recipes: Recipe[];
+  mealPlans: MealPlan[];
+  pantryItems: PantryItem[];
+  shoppingItems: ShoppingItem[];
   targets: NutritionTarget;
   devices: Device[];
   alerts: HomeAlert[];
@@ -82,20 +98,68 @@ interface StoreValue {
   draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
   updateItem: (item: WardrobeItem) => Promise<boolean>;
   removeItem: (id: string) => Promise<boolean>;
+  addOutfit: (input: { name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
+  updateOutfit: (id: string, patch: Partial<Pick<Outfit, 'name' | 'itemIds' | 'date' | 'photo' | 'note' | 'favorite'>>) => Promise<boolean>;
+  removeOutfit: (id: string) => Promise<boolean>;
   toggleFavorite: (id: string) => Promise<boolean>;
   applyOutfit: (id: string) => Promise<boolean>;
-  saveSuggestion: () => Promise<boolean>;
+  saveSuggestion: (date?: string) => Promise<boolean>;
   adoptOutfitSuggestion: () => Promise<boolean>;
   refreshSuggestion: () => Promise<boolean>;
   toggleWeather: () => Promise<boolean>;
-  addMeal: (input: Omit<Meal, 'id'>, shortcutDraftId?: string) => Promise<boolean>;
+  addMeal: (input: Omit<Meal, 'id'> & { expense?: { amount: number; merchant?: string; subCategory?: string; note?: string } }, shortcutDraftId?: string) => Promise<boolean>;
   estimateMeal: (text: string) => Promise<MealDraft | null>;
+  recognizeMealPhoto: (image: string, note?: string) => Promise<PhotoMealResult>;
   updateMeal: (meal: Meal) => Promise<boolean>;
   removeMeal: (id: string) => Promise<boolean>;
   addRecipe: (input: Omit<Recipe, 'id'>) => Promise<boolean>;
-  applyRecipe: (id: string, date?: string) => Promise<boolean>;
+  previewRecipeImport: (input: { urlOrText?: string; text?: string; images?: string[] }) => Promise<RecipeImportPreview | null>;
+  updateRecipe: (id: string, patch: Partial<Omit<Recipe, 'id'>>) => Promise<boolean>;
+  removeRecipe: (id: string) => Promise<boolean>;
+  applyRecipe: (id: string, date?: string, servings?: number) => Promise<boolean>;
+  addMealPlan: (input: { date: string; slot: Meal['slot']; recipeId?: string; title?: string; plannedServings?: number; note?: string }) => Promise<boolean>;
+  updateMealPlan: (id: string, patch: Partial<Pick<MealPlan, 'date' | 'slot' | 'title' | 'plannedServings' | 'status' | 'note'>>) => Promise<boolean>;
+  removeMealPlan: (id: string) => Promise<boolean>;
+  completeMealPlan: (id: string, input?: { actualServings?: number; time?: string; note?: string; kcal?: number; protein?: number; carb?: number; fat?: number }) => Promise<{ ok: boolean; mealId?: string; recipeIngredients: RecipeIngredient[] }>;
+  addPantryItem: (input: { name: string; category?: PantryItem['category']; storage?: PantryItem['storage']; trackingMode?: PantryItem['trackingMode']; quantity?: number | null; unit?: string; stockStatus?: PantryItem['stockStatus']; purchasedAt?: string; expiresAt?: string | null; remindDaysBefore?: number; note?: string }) => Promise<boolean>;
+  updatePantryItem: (id: string, patch: Partial<Omit<PantryItem, 'id' | 'normalizedName'>>) => Promise<boolean>;
+  removePantryItem: (id: string) => Promise<boolean>;
+  consumePantryItem: (id: string, input?: { delta?: number; removeWhenZero?: boolean; nextStatus?: PantryItem['stockStatus'] }) => Promise<boolean>;
+  generateShoppingList: (input: { from: string; to: string; mode?: 'replace_unbought' | 'append' }) => Promise<boolean>;
+  addShoppingItem: (input: { name: string; quantity?: number | null; unit?: string; rawAmount?: string; category?: PantryItem['category'] }) => Promise<boolean>;
+  updateShoppingItem: (id: string, patch: Partial<Pick<ShoppingItem, 'checked' | 'status' | 'quantity' | 'unit' | 'rawAmount'>>) => Promise<boolean>;
+  removeShoppingItem: (id: string) => Promise<boolean>;
+  clearBoughtShopping: () => Promise<boolean>;
+  restockShoppingItems: (items: Array<{ shoppingItemId: string; name: string; category?: PantryItem['category']; storage: PantryItem['storage']; trackingMode: PantryItem['trackingMode']; quantity?: number | null; unit?: string; expiresAt?: string | null; remindDaysBefore?: number }>) => Promise<boolean>;
   setTargets: (targets: NutritionTarget) => Promise<boolean>;
   toggleDevice: (id: string) => Promise<boolean>;
+  controlEntity: (
+    entityId: string,
+    action: string,
+    params?: Record<string, unknown>,
+    label?: string,
+  ) => Promise<{ ok: boolean; outcome?: string; previewed?: boolean; error?: string }>;
+  controlBatch: (
+    title: string,
+    items: { entityId: string; action: string; params?: Record<string, unknown> }[],
+  ) => Promise<boolean>;
+  triggerScript: (entityId: string, name: string) => Promise<boolean>;
+  toggleAutomation: (entityId: string, on: boolean) => Promise<boolean>;
+  triggerAutomation: (entityId: string, name: string) => Promise<boolean>;
+  updateHomePreference: (
+    entityId: string,
+    patch: Partial<{
+      pinned: boolean;
+      visibility: PreferenceVisibility;
+      customName: string;
+      voiceAliases: string[];
+      customRoom: string;
+      safetyLevel: PreferenceSafety;
+      sortOrder: number;
+    }>,
+  ) => Promise<boolean>;
+  fetchHomeCatalog: () => Promise<{ areas: HomeAreaView[]; entities: HomeEntityView[] } | null>;
+  fetchHomeLogs: (limit?: number) => Promise<HomeControlLogView[]>;
   unbindDevice: (id: string) => Promise<boolean>;
   bindSampleDevices: () => Promise<boolean>;
   applyScene: (name: SceneName) => Promise<boolean>;
@@ -146,6 +210,9 @@ type RemoteSnapshot = {
   outfits: Outfit[];
   meals: Meal[];
   recipes: Recipe[];
+  mealPlans?: MealPlan[];
+  pantryItems?: PantryItem[];
+  shoppingItems?: ShoppingItem[];
   targets: NutritionTarget;
   devices: Device[];
   alerts: HomeAlert[];
@@ -212,6 +279,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   const [activeOutfitId, setActiveOutfitId] = useState<string | null>(null);
   const [meals, setMeals] = useState<Meal[]>(demoMode ? SEED_MEALS : []);
   const [recipes, setRecipes] = useState<Recipe[]>(demoMode ? SEED_RECIPES : []);
+  const [mealPlans, setMealPlans] = useState<MealPlan[]>([]);
+  const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
+  const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>([]);
   const [targets, setTargetsState] = useState<NutritionTarget>(SEED_TARGETS);
   const [devices, setDevices] = useState<Device[]>(demoMode ? SEED_DEVICES : []);
   const [alerts, setAlerts] = useState<HomeAlert[]>(demoMode ? SEED_ALERTS : []);
@@ -239,7 +309,19 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setSource(next);
   }
   const [model, setModelState] = useState({ configured: false, baseUrl: '', model: '' });
-  const [home, setHomeState] = useState<HomeLink>({ configured: false, baseUrl: 'http://192.168.0.111:8123', connected: false, sceneCatalog: [], sceneBindings: {} });
+  const [home, setHomeState] = useState<HomeLink>({
+    configured: false,
+    baseUrl: 'http://192.168.0.111:8123',
+    connected: false,
+    realtimeConnected: false,
+    syncedAt: '',
+    lastError: '',
+    sceneCatalog: [],
+    scriptCatalog: [],
+    sceneBindings: {},
+    areas: [],
+    entities: [],
+  });
   const [packingTemplates, setPackingTemplates] = useState<PackingTemplate[]>([]);
 
   function applyRemote(snapshot: RemoteSnapshot) {
@@ -247,6 +329,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setOutfits(snapshot.outfits);
     setMeals(snapshot.meals);
     setRecipes(snapshot.recipes);
+    setMealPlans(snapshot.mealPlans ?? []);
+    setPantryItems(snapshot.pantryItems ?? []);
+    setShoppingItems(snapshot.shoppingItems ?? []);
     setTargetsState(snapshot.targets);
     setDevices(snapshot.devices);
     setAlerts(snapshot.alerts);
@@ -268,8 +353,14 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       configured: snapshot.home?.configured ?? false,
       baseUrl: snapshot.home?.baseUrl || 'http://192.168.0.111:8123',
       connected: snapshot.home?.connected ?? false,
+      realtimeConnected: snapshot.home?.realtimeConnected ?? false,
+      syncedAt: snapshot.home?.syncedAt ?? '',
+      lastError: snapshot.home?.lastError ?? '',
       sceneCatalog: snapshot.home?.sceneCatalog ?? [],
+      scriptCatalog: snapshot.home?.scriptCatalog ?? [],
       sceneBindings: snapshot.home?.sceneBindings ?? {},
+      areas: snapshot.home?.areas ?? [],
+      entities: snapshot.home?.entities ?? [],
     });
     setPackingTemplates(snapshot.packingTemplates ?? []);
   }
@@ -305,6 +396,78 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Subscribe to real-time Home Assistant SSE updates when connected to local API
+  useEffect(() => {
+    if (source !== 'api' || typeof EventSource === 'undefined') return;
+    const es = new EventSource('/api/home/events');
+    const onConnection = (event: MessageEvent) => {
+      try {
+        const data = JSON.parse(event.data) as {
+          connected?: boolean;
+          realtimeConnected?: boolean;
+          syncedAt?: string;
+          lastError?: string;
+        };
+        setHomeState((current) => ({
+          ...current,
+          connected: data.connected ?? current.connected,
+          realtimeConnected: data.realtimeConnected ?? current.realtimeConnected,
+          syncedAt: data.syncedAt ?? current.syncedAt,
+          lastError: data.lastError ?? current.lastError,
+        }));
+      } catch {
+        // ignore malformed payload
+      }
+    };
+    const onEntityUpdated = (event: MessageEvent) => {
+      try {
+        const data = JSON.parse(event.data) as { entity?: HomeEntityView; syncedAt?: string };
+        const entity = data.entity;
+        if (!entity) return;
+        setHomeState((current) => {
+          const list = current.entities ?? [];
+          const exists = list.some((e) => e.id === entity.id);
+          return {
+            ...current,
+            syncedAt: data.syncedAt ?? current.syncedAt,
+            entities: exists ? list.map((e) => (e.id === entity.id ? entity : e)) : [...list, entity],
+          };
+        });
+        setDevices((current) => current.map((d) => (
+          d.id === entity.id
+            ? {
+              ...d,
+              name: entity.name,
+              room: entity.room,
+              on: entity.on,
+              paramLabel: entity.paramLabel,
+              paramValue: entity.paramValue,
+              offline: entity.offline || undefined,
+            }
+            : d
+        )));
+      } catch {
+        // ignore malformed payload
+      }
+    };
+    const refreshQuietly = () => {
+      if (busy.current || sourceRef.current !== 'api') return;
+      void api<RemoteSnapshot>('/api/snapshot').then((snap) => acceptSnapshot(snap)).catch(() => {});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshQuietly();
+    };
+    es.addEventListener('connection', onConnection as EventListener);
+    es.addEventListener('entity_updated', onEntityUpdated as EventListener);
+    es.addEventListener('home_resynced', refreshQuietly);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      es.close();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [source]);
+
   async function reconnect() {
     if (busy.current || sourceRef.current === 'loading') return false;
     busy.current = true;
@@ -324,7 +487,22 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     }
   }
 
-  type WriteResponse = { snapshot: RemoteSnapshot; imported?: number; receipt?: BillImportReceipt; reviewRows?: BillDraft[]; duplicate?: boolean; adopted?: boolean; error?: string; scene?: HomeResult; chain?: TripChain };
+  type WriteResponse = {
+    snapshot: RemoteSnapshot;
+    imported?: number;
+    receipt?: BillImportReceipt;
+    reviewRows?: BillDraft[];
+    duplicate?: boolean;
+    adopted?: boolean;
+    error?: string;
+    scene?: HomeResult;
+    chain?: TripChain;
+    mealId?: string;
+    recipeIngredients?: RecipeIngredient[];
+    alreadyCompleted?: boolean;
+    summary?: { needBuy: number; needConfirm: number; inStock: number };
+    restocked?: number;
+  };
   async function commit(path: string, init: RequestInit, demo?: () => void, saved?: (body: WriteResponse) => void) {
     if (busy.current) return false;
     const current = sourceRef.current;
@@ -418,28 +596,49 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setItems((current) => current.map((item) => (ids.includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
   }
 
-  const [control, setControl] = useState<{ title: string; path: string; preview: HomePreview; result?: HomeResult; demo?: () => void } | null>(null);
-  async function previewControl(title: string, path: string, demoSteps: HomePreview['steps'], demo: () => void) {
+  const [control, setControl] = useState<{
+    title: string;
+    path: string;
+    extraBody?: Record<string, unknown>;
+    preview: HomePreview;
+    result?: HomeResult;
+    demo?: () => void;
+  } | null>(null);
+  async function previewControl(
+    title: string,
+    path: string,
+    demoSteps: HomePreview['steps'],
+    demo: () => void,
+    extraBody?: Record<string, unknown>,
+  ) {
     if (busy.current) return false;
     setWriteMessage('');
     if (sourceRef.current === 'demo') {
-      setControl({ title, path, preview: { token: '', via: 'local', steps: demoSteps }, demo });
+      setControl({ title, path, extraBody, preview: { token: '', via: 'local', steps: demoSteps }, demo });
       return true;
     }
     if (sourceRef.current !== 'api') { setWriteMessage('请连接本地服务后重新预览。'); return false; }
     try {
-      const { preview } = await api<{ preview: HomePreview }>(path, { method: 'POST' });
-      setControl({ title, path, preview });
+      const { preview } = await api<{ preview: HomePreview }>(path, {
+        method: 'POST',
+        ...(extraBody ? { body: JSON.stringify(extraBody) } : {}),
+      });
+      setControl({ title, path, extraBody, preview });
       return true;
     } catch (error) { setWriteMessage(`预览失败：${errorDetail(error)}`); return false; }
   }
   async function confirmControl() {
     if (!control || control.result) return;
-    const { preview } = control;
-    await commit(control.path, { method: 'POST', body: JSON.stringify({ confirmation: preview.token }) }, control.demo && (() => {
-      control.demo?.();
-      setControl({ ...control, result: { status: 'done', results: preview.steps.map((s) => ({ id: s.id, label: s.label, action: s.change?.on ? '开启' : '关闭' })) } });
-    }), (body) => setControl({ ...control, result: body.scene }));
+    const { preview, extraBody } = control;
+    await commit(
+      control.path,
+      { method: 'POST', body: JSON.stringify({ ...(extraBody ?? {}), confirmation: preview.token }) },
+      control.demo && (() => {
+        control.demo?.();
+        setControl({ ...control, result: { status: 'done', results: preview.steps.map((s) => ({ id: s.id, label: s.label, action: s.change?.on ? '开启' : '关闭' })) } });
+      }),
+      (body) => setControl({ ...control, result: body.scene }),
+    );
   }
   function applyScene(name: SceneName, quiet = false) {
     setDevices((current) => current.map((device) => nextDevice(device, name)));
@@ -456,6 +655,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     activeOutfitId,
     meals,
     recipes,
+    mealPlans,
+    pantryItems,
+    shoppingItems,
     targets,
     devices,
     alerts,
@@ -526,6 +728,46 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('已从衣橱移除');
       }, () => toast('已从衣橱移除'));
     },
+    addOutfit: async (input) => {
+      const date = input.date || localDate();
+      const payload = {
+        name: input.name.trim(),
+        itemIds: input.itemIds,
+        date,
+        photo: input.photo || '',
+        note: input.note?.trim() || '',
+        favorite: Boolean(input.favorite),
+        allowDuplicate: input.allowDuplicate ?? true,
+      };
+      return commit('/api/outfits', { method: 'POST', body: JSON.stringify(payload) }, () => {
+        setOutfits((current) => [
+          {
+            id: uid('o'),
+            name: payload.name || `每日穿搭 ${current.length + 1}`,
+            itemIds: payload.itemIds,
+            favorite: payload.favorite,
+            date: payload.date,
+            photo: payload.photo || undefined,
+            note: payload.note || undefined,
+          },
+          ...current,
+        ]);
+        toast('已记录到穿搭集');
+      }, (body) => toast(body.duplicate ? '当天已记录过这套穿搭' : '已记录到穿搭集'));
+    },
+    updateOutfit: async (id, patch) => {
+      return commit(`/api/outfits/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
+        setOutfits((current) => current.map((outfit) => (outfit.id === id ? { ...outfit, ...patch } : outfit)));
+        toast('穿搭记录已更新');
+      }, () => toast('穿搭记录已更新'));
+    },
+    removeOutfit: async (id) => {
+      return commit(`/api/outfits/${id}`, { method: 'DELETE' }, () => {
+        setOutfits((current) => current.filter((outfit) => outfit.id !== id));
+        setActiveOutfitId((current) => (current === id ? null : current));
+        toast('已删除穿搭记录');
+      }, () => toast('已删除穿搭记录'));
+    },
     toggleFavorite: async (id) => {
       return commit(`/api/outfits/${id}/favorite`, { method: 'POST' }, () => {
         setOutfits((current) => current.map((outfit) => (outfit.id === id ? { ...outfit, favorite: !outfit.favorite } : outfit)));
@@ -540,19 +782,21 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast(`已套用「${outfit.name}」`);
       }, () => toast(`已套用「${outfit.name}」`));
     },
-    saveSuggestion: async () => {
+    saveSuggestion: async (targetDate?: string) => {
       if (suggestion.itemIds.length === 0) {
         toast('先添加单品，再保存穿搭');
         return false;
       }
-      return commit('/api/outfits', { method: 'POST', body: JSON.stringify({ itemIds: suggestion.itemIds }) }, () => {
-        const exists = outfits.some((outfit) => outfit.itemIds.join() === suggestion.itemIds.join());
+      const date = targetDate || localDate();
+      const note = weatherOn && weatherLabel ? weatherLabel : '';
+      return commit('/api/outfits', { method: 'POST', body: JSON.stringify({ itemIds: suggestion.itemIds, date, note }) }, () => {
+        const exists = outfits.some((outfit) => outfit.date === date && outfit.itemIds.join() === suggestion.itemIds.join());
         if (exists) {
           toast('这套已经在穿搭集里');
           return;
         }
         setOutfits((current) => [
-          { id: uid('o'), name: `今日推荐 ${current.length + 1}`, itemIds: suggestion.itemIds, favorite: false },
+          { id: uid('o'), name: `今日推荐 ${current.length + 1}`, itemIds: suggestion.itemIds, favorite: false, date, note },
           ...current,
         ]);
         toast('已保存到穿搭集');
@@ -593,10 +837,31 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     },
     addMeal: async (input, shortcutDraftId) => {
       const demo = shortcutDraftId ? undefined : () => {
-        setMeals((current) => [...current, { ...input, id: uid('m'), date: input.date || localDate() }]);
-        toast(`已记下${input.slot}`);
+        const date = input.date || localDate();
+        const { expense, ...mealFields } = input;
+        setMeals((current) => [...current, { ...mealFields, id: uid('m'), date }]);
+        if (expense && expense.amount > 0) {
+          setExpenses((current) => [
+            {
+              id: uid('e'),
+              tag: '食',
+              subCategory: expense.subCategory || '',
+              amount: expense.amount,
+              date,
+              merchant: expense.merchant?.trim() || mealFields.name,
+              note: expense.note?.trim() || `记餐消费：${mealFields.name}`,
+            },
+            ...current,
+          ]);
+        }
+        toast(expense && expense.amount > 0 ? `已记下${input.slot}并同步记账` : `已记下${input.slot}`);
       };
-      return commit('/api/meals', { method: 'POST', body: JSON.stringify({ ...input, shortcutDraftId }) }, demo, () => toast(`已记下${input.slot}`));
+      return commit(
+        '/api/meals',
+        { method: 'POST', body: JSON.stringify({ ...input, shortcutDraftId }) },
+        demo,
+        () => toast(input.expense && input.expense.amount > 0 ? `已记下${input.slot}并同步记账` : `已记下${input.slot}`),
+      );
     },
     estimateMeal: async (text) => {
       const trimmed = text.trim();
@@ -610,6 +875,29 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         }
       }
       return estimateMealText(trimmed, recipes);
+    },
+    recognizeMealPhoto: async (image, note) => {
+      if (sourceRef.current !== 'api') {
+        return { status: 'unavailable', message: '离线或演示模式下不调用视觉模型，可直接保存餐食照片并手动填报。' };
+      }
+      try {
+        const body = await api<{ draft: PhotoMealDraft }>('/api/meals/recognize-photo', {
+          method: 'POST',
+          body: JSON.stringify({ image, note }),
+        });
+        return { status: 'ok', draft: body.draft };
+      } catch (error) {
+        if (error instanceof ApiError) {
+          if (error.status === 503) {
+            return { status: 'unavailable', message: '尚未配置或无法连接视觉模型，可先保存餐食照片，热量标记为「待估算」。' };
+          }
+          if (error.status === 422) {
+            return { status: 'unreadable', message: '未能清晰识别画面食物，可手动填写或先保存照片。' };
+          }
+          return { status: 'failed', message: errorDetail(error) };
+        }
+        return { status: 'failed', message: errorDetail(error) };
+      }
     },
     updateMeal: async (meal) => {
       return commit(`/api/meals/${meal.id}`, { method: 'PATCH', body: JSON.stringify(meal) }, () => {
@@ -629,21 +917,317 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       const tags = input.tags.map((tag) => tag.trim()).filter(Boolean);
       return commit('/api/recipes', { method: 'POST', body: JSON.stringify({ ...input, name, tags }) }, () => {
         setRecipes((current) => [{ ...input, id: uid('r'), name, tags }, ...current]);
-        toast(`已加入食谱「${name}」`);
-      }, () => toast(`已加入食谱「${name}」`));
+        toast(`已加入菜谱「${name}」`);
+      }, () => toast(`已加入菜谱「${name}」`));
     },
-    applyRecipe: async (id, date = localDate()) => {
+    previewRecipeImport: async (input) => {
+      if (sourceRef.current !== 'api') {
+        const text = [input.urlOrText, input.text].filter(Boolean).join('\n').trim();
+        return {
+          fetchStatus: 'manual',
+          message: '离线或演示模式无法在线抓取，已为你生成基础草稿，可直接编辑保存。',
+          draft: {
+            name: text.split(/\r?\n/)[0]?.slice(0, 36) || '',
+            slot: '晚餐',
+            tags: [],
+            servings: 2,
+            prepMinutes: 20,
+            kcal: 0,
+            protein: 0,
+            carb: 0,
+            fat: 0,
+            ingredients: [],
+            steps: [],
+            sourceUrl: (/(https?:\/\/[^\s]+)/i.exec(text)?.[1] ?? ''),
+            sourcePlatform: 'manual',
+            notes: text.slice(0, 400),
+          },
+        };
+      }
+      try {
+        return await api<RecipeImportPreview>('/api/recipes/import/preview', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+      } catch (error) {
+        toast(errorDetail(error));
+        return null;
+      }
+    },
+    updateRecipe: async (id, patch) => {
+      return commit(`/api/recipes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
+        setRecipes((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+        toast('菜谱已更新');
+      }, () => toast('菜谱已更新'));
+    },
+    removeRecipe: async (id) => {
+      return commit(`/api/recipes/${id}`, { method: 'DELETE' }, () => {
+        setRecipes((current) => current.filter((row) => row.id !== id));
+        setMealPlans((current) => current.map((plan) => (plan.recipeId === id ? { ...plan, recipeId: '' } : plan)));
+        toast('已删除菜谱');
+      }, () => toast('已删除菜谱'));
+    },
+    applyRecipe: async (id, date = localDate(), servings) => {
       const recipe = recipes.find((item) => item.id === id);
       if (!recipe) return false;
-      return commit(`/api/recipes/${id}/apply`, { method: 'POST', body: JSON.stringify({ date }) }, () => {
+      return commit(`/api/recipes/${id}/apply`, { method: 'POST', body: JSON.stringify({ date, ...(servings !== undefined ? { servings } : {}) }) }, () => {
         const now = new Date();
         const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const factor = servings !== undefined ? servings / Math.max(recipe.servings || 1, 0.1) : 1;
         setMeals((current) => [
           ...current,
-          { id: uid('m'), slot: recipe.slot, name: recipe.name, time, date, kcal: recipe.kcal, protein: recipe.protein, carb: recipe.carb, fat: recipe.fat },
+          {
+            id: uid('m'),
+            slot: recipe.slot,
+            name: recipe.name,
+            time,
+            date,
+            kcal: Math.round(recipe.kcal * factor),
+            protein: Math.round(recipe.protein * factor),
+            carb: Math.round(recipe.carb * factor),
+            fat: Math.round(recipe.fat * factor),
+            source: 'recipe',
+            recipeId: recipe.id,
+            servings: servings ?? (recipe.servings || 1),
+          },
         ]);
-        toast(`已把「${recipe.name}」加入${recipe.slot}`);
-      }, () => toast(`已把「${recipe.name}」加入${recipe.slot}`));
+        toast(`已把「${recipe.name}」记入${recipe.slot}`);
+      }, () => toast(`已把「${recipe.name}」记入${recipe.slot}`));
+    },
+    addMealPlan: async (input) => {
+      const recipe = input.recipeId ? recipes.find((r) => r.id === input.recipeId) : undefined;
+      const title = (input.title || recipe?.name || '').trim();
+      if (!title) return false;
+      const plannedServings = input.plannedServings ?? recipe?.servings ?? 1;
+      return commit('/api/meal-plans', { method: 'POST', body: JSON.stringify({ ...input, title, plannedServings }) }, () => {
+        setMealPlans((current) => [
+          ...current,
+          {
+            id: uid('mp'),
+            date: input.date || localDate(),
+            slot: input.slot,
+            recipeId: input.recipeId || '',
+            title,
+            plannedServings,
+            status: 'planned',
+            mealId: '',
+            note: input.note || '',
+          },
+        ]);
+        toast(`已排入 ${input.date || localDate()} ${input.slot}「${title}」`);
+      }, () => toast(`已排入 ${input.date || localDate()} ${input.slot}「${title}」`));
+    },
+    updateMealPlan: async (id, patch) => {
+      return commit(`/api/meal-plans/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
+        setMealPlans((current) => current.map((plan) => (plan.id === id ? { ...plan, ...patch } : plan)));
+        toast('餐单已更新');
+      }, () => toast('餐单已更新'));
+    },
+    removeMealPlan: async (id) => {
+      return commit(`/api/meal-plans/${id}`, { method: 'DELETE' }, () => {
+        setMealPlans((current) => current.filter((plan) => plan.id !== id));
+        toast('已移除餐单计划');
+      }, () => toast('已移除餐单计划'));
+    },
+    completeMealPlan: async (id, input = {}) => {
+      let mealId: string | undefined;
+      let recipeIngredients: RecipeIngredient[] = [];
+      const plan = mealPlans.find((row) => row.id === id);
+      const ok = await commit(
+        `/api/meal-plans/${id}/complete`,
+        { method: 'POST', body: JSON.stringify(input) },
+        () => {
+          if (!plan || plan.status === 'cooked') return;
+          const recipe = plan.recipeId ? recipes.find((r) => r.id === plan.recipeId) : undefined;
+          const actualServings = input.actualServings ?? plan.plannedServings ?? 1;
+          const factor = actualServings / Math.max(recipe?.servings || 1, 0.1);
+          const nextMealId = uid('m');
+          mealId = nextMealId;
+          recipeIngredients = recipe?.ingredients ?? [];
+          const now = new Date();
+          const time = input.time || `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+          setMeals((current) => [
+            ...current,
+            {
+              id: nextMealId,
+              slot: plan.slot,
+              name: plan.title,
+              time,
+              date: plan.date,
+              kcal: input.kcal ?? (recipe ? Math.round(recipe.kcal * factor) : 0),
+              protein: input.protein ?? (recipe ? Math.round(recipe.protein * factor) : 0),
+              carb: input.carb ?? (recipe ? Math.round(recipe.carb * factor) : 0),
+              fat: input.fat ?? (recipe ? Math.round(recipe.fat * factor) : 0),
+              source: 'plan',
+              recipeId: plan.recipeId,
+              servings: actualServings,
+              note: input.note ?? plan.note,
+            },
+          ]);
+          setMealPlans((current) => current.map((row) => (row.id === id ? { ...row, status: 'cooked', mealId: nextMealId } : row)));
+          toast(`已确认实吃「${plan.title}」`);
+        },
+        (body) => {
+          mealId = body.mealId;
+          recipeIngredients = body.recipeIngredients ?? [];
+          toast(body.alreadyCompleted ? '这条餐单此前已记为已吃' : `已确认实吃「${plan?.title ?? '餐单'}」`);
+        },
+      );
+      return { ok, mealId, recipeIngredients };
+    },
+    addPantryItem: async (input) => {
+      const name = input.name.trim();
+      if (!name) return false;
+      return commit('/api/pantry', { method: 'POST', body: JSON.stringify(input) }, () => {
+        const category = input.category ?? inferIngredientCategory(name);
+        const trackingMode = input.trackingMode ?? (category === '调料粮油' ? 'status' : 'quantity');
+        const quantity = trackingMode === 'quantity' ? (input.quantity ?? 1) : null;
+        setPantryItems((current) => [
+          {
+            id: uid('pi'),
+            name,
+            normalizedName: normalizeIngredientName(name) || name.toLowerCase(),
+            category,
+            storage: input.storage ?? (category === '调料粮油' ? '常温' : '冷藏'),
+            trackingMode,
+            quantity,
+            unit: trackingMode === 'quantity' ? normalizeUnit(input.unit ?? '') : '',
+            stockStatus: input.stockStatus ?? (trackingMode === 'quantity' && quantity === 0 ? 'out' : 'plenty'),
+            purchasedAt: input.purchasedAt ?? localDate(),
+            expiresAt: input.expiresAt ?? null,
+            remindDaysBefore: input.remindDaysBefore ?? 3,
+            note: input.note ?? '',
+          },
+          ...current,
+        ]);
+        toast(`已入库「${name}」`);
+      }, () => toast(`已入库「${name}」`));
+    },
+    updatePantryItem: async (id, patch) => {
+      return commit(`/api/pantry/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
+        setPantryItems((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+      });
+    },
+    removePantryItem: async (id) => {
+      return commit(`/api/pantry/${id}`, { method: 'DELETE' }, () => {
+        setPantryItems((current) => current.filter((row) => row.id !== id));
+        toast('已移除这项食材');
+      }, () => toast('已移除这项食材'));
+    },
+    consumePantryItem: async (id, input = {}) => {
+      return commit(`/api/pantry/${id}/consume`, { method: 'POST', body: JSON.stringify(input) }, () => {
+        setPantryItems((current) => current.flatMap((row) => {
+          if (row.id !== id) return [row];
+          if (row.trackingMode === 'quantity') {
+            const delta = input.delta ?? (row.quantity ?? 1);
+            const nextQty = Math.max(0, Math.round(((row.quantity ?? 0) - delta) * 100) / 100);
+            if (nextQty <= 0 && input.removeWhenZero) return [];
+            return [{ ...row, quantity: nextQty, stockStatus: nextQty <= 0 ? 'out' : row.stockStatus }];
+          }
+          const nextStatus = input.nextStatus ?? (row.stockStatus === 'plenty' ? 'low' : 'out');
+          return [{ ...row, stockStatus: nextStatus }];
+        }));
+      });
+    },
+    generateShoppingList: async (input) => {
+      return commit('/api/shopping/generate', { method: 'POST', body: JSON.stringify(input) }, () => {
+        const today = localDate();
+        const selectedPlans = mealPlans.filter((p) => p.status === 'planned' && p.date >= input.from && p.date <= input.to);
+        const diff = buildShoppingDiff(selectedPlans, recipes, pantryItems, today);
+        const dateRange = input.from === input.to ? input.from : `${input.from}~${input.to}`;
+        setShoppingItems((current) => {
+          const kept = input.mode === 'append'
+            ? current
+            : current.filter((row) => row.status === 'bought' || !row.dateRange);
+          const created: ShoppingItem[] = diff.map((item) => ({
+            id: uid('si'),
+            ...item,
+            dateRange,
+            checked: false,
+            pantrySynced: false,
+          }));
+          return [...created, ...kept];
+        });
+        toast(`已按餐单生成清单：需买 ${diff.filter((d) => d.status === 'need_buy').length} 项，待确认 ${diff.filter((d) => d.status === 'need_confirm').length} 项`);
+      }, (body) => {
+        if (body.summary) {
+          toast(`已生成清单：需买 ${body.summary.needBuy} 项 · 需确认 ${body.summary.needConfirm} 项 · 家里已有 ${body.summary.inStock} 项`);
+        } else {
+          toast('已按餐单生成购买清单');
+        }
+      });
+    },
+    addShoppingItem: async (input) => {
+      const name = input.name.trim();
+      if (!name) return false;
+      return commit('/api/shopping', { method: 'POST', body: JSON.stringify(input) }, () => {
+        const unit = normalizeUnit(input.unit ?? '');
+        const qty = input.quantity ?? null;
+        setShoppingItems((current) => [
+          {
+            id: uid('si'),
+            name,
+            normalizedName: normalizeIngredientName(name) || name.toLowerCase(),
+            category: input.category ?? inferIngredientCategory(name),
+            quantity: qty,
+            unit,
+            rawAmount: input.rawAmount?.trim() || (qty !== null ? `${qty}${unit}` : '1份'),
+            status: 'need_buy',
+            pantrySummary: '',
+            sourcePlanIds: [],
+            dateRange: '',
+            checked: false,
+            pantrySynced: false,
+          },
+          ...current,
+        ]);
+        toast(`已加入购买清单「${name}」`);
+      }, () => toast(`已加入购买清单「${name}」`));
+    },
+    updateShoppingItem: async (id, patch) => {
+      return commit(`/api/shopping/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
+        setShoppingItems((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+      });
+    },
+    removeShoppingItem: async (id) => {
+      return commit(`/api/shopping/${id}`, { method: 'DELETE' }, () => {
+        setShoppingItems((current) => current.filter((row) => row.id !== id));
+      });
+    },
+    clearBoughtShopping: async () => {
+      return commit('/api/shopping/clear-bought', { method: 'POST' }, () => {
+        setShoppingItems((current) => current.filter((row) => row.status !== 'bought' && !row.checked));
+        toast('已清理已买清单项');
+      }, () => toast('已清理已买清单项'));
+    },
+    restockShoppingItems: async (items) => {
+      if (items.length === 0) return false;
+      return commit('/api/shopping/restock', { method: 'POST', body: JSON.stringify({ items }) }, () => {
+        const today = localDate();
+        const syncedIds = new Set(items.map((i) => i.shoppingItemId));
+        setShoppingItems((current) => current.map((row) => (
+          syncedIds.has(row.id) ? { ...row, status: 'bought', checked: true, pantrySynced: true } : row
+        )));
+        setPantryItems((current) => [
+          ...items.map((i) => ({
+            id: uid('pi'),
+            name: i.name,
+            normalizedName: normalizeIngredientName(i.name) || i.name.toLowerCase(),
+            category: i.category ?? inferIngredientCategory(i.name),
+            storage: i.storage,
+            trackingMode: i.trackingMode,
+            quantity: i.trackingMode === 'quantity' ? (i.quantity ?? 1) : null,
+            unit: i.trackingMode === 'quantity' ? normalizeUnit(i.unit ?? '') : '',
+            stockStatus: 'plenty' as const,
+            purchasedAt: today,
+            expiresAt: i.expiresAt ?? null,
+            remindDaysBefore: i.remindDaysBefore ?? 3,
+            note: '',
+          })),
+          ...current,
+        ]);
+        toast(`已将 ${items.length} 项食材入库`);
+      }, (body) => toast(`已将 ${body.restocked ?? items.length} 项买菜食材入库家中`));
     },
     setTargets: async (next) => {
       return commit('/api/nutrition-target', { method: 'PUT', body: JSON.stringify(next) }, () => {
@@ -657,6 +1241,106 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       return previewControl(device.name, `/api/devices/${encodeURIComponent(id)}/toggle`, [{ id, label: device.name, change: { on: !device.on } }], () => {
         setDevices((current) => current.map((item) => (item.id === id ? { ...item, on: !item.on } : item)));
       });
+    },
+    controlEntity: async (entityId, action, params = {}, label) => {
+      const entity = (home.entities ?? []).find((item) => item.id === entityId);
+      const displayName = label || entity?.name || devices.find((d) => d.id === entityId)?.name || entityId;
+      if (sourceRef.current === 'demo') {
+        const nextOn = action === 'turn_off' || action === 'close_cover' || action === 'lock'
+          ? false
+          : action === 'turn_on' || action === 'open_cover' || action === 'unlock'
+            ? true
+            : !(entity?.on ?? devices.find((d) => d.id === entityId)?.on ?? false);
+        setDevices((current) => current.map((d) => (d.id === entityId ? { ...d, on: nextOn } : d)));
+        toast(`${displayName}已切换（演示）`);
+        return { ok: true, outcome: 'confirmed' };
+      }
+      if (sourceRef.current !== 'api') {
+        setWriteMessage('请连接本地服务后再控制设备。');
+        return { ok: false, error: 'offline' };
+      }
+      try {
+        const path = `/api/home/entities/${encodeURIComponent(entityId)}/control`;
+        const res = await api<{
+          preview?: HomePreview;
+          control?: { outcome: string; status: string; label: string; error?: string };
+          entity?: HomeEntityView;
+          snapshot?: RemoteSnapshot;
+        }>(path, {
+          method: 'POST',
+          headers: { 'idempotency-key': mutationKey() },
+          body: JSON.stringify({ action, params }),
+        });
+        if (res.preview) {
+          setControl({ title: displayName, path, extraBody: { action, params }, preview: res.preview });
+          return { ok: true, previewed: true };
+        }
+        if (res.snapshot) acceptSnapshot(res.snapshot);
+        if (res.control?.status === 'failed') {
+          toast(`${displayName}控制失败：${res.control.error || '请检查设备状态'}`);
+          return { ok: false, outcome: 'rejected', error: res.control.error };
+        }
+        const suffix = res.control?.outcome === 'accepted' ? '（已发送，等待设备回读）' : '';
+        toast(`${displayName} · ${res.control?.label || '已执行'}${suffix}`);
+        return { ok: true, outcome: res.control?.outcome ?? 'confirmed' };
+      } catch (error) {
+        const msg = errorDetail(error);
+        toast(`${displayName}控制失败：${msg}`);
+        return { ok: false, error: msg };
+      }
+    },
+    controlBatch: async (title, items) => {
+      if (!items.length) return false;
+      return previewControl(
+        title,
+        '/api/home/batch/control',
+        items.map((item) => ({ id: item.entityId, label: item.entityId, change: { on: item.action !== 'turn_off' } })),
+        () => {
+          const map = new Map(items.map((i) => [i.entityId, i.action !== 'turn_off']));
+          setDevices((current) => current.map((d) => (map.has(d.id) ? { ...d, on: map.get(d.id)! } : d)));
+        },
+        { items },
+      );
+    },
+    triggerScript: async (entityId, name) => {
+      return previewControl(name, `/api/home/scripts/${encodeURIComponent(entityId)}/trigger`, [{ id: entityId, label: name }], () => {
+        toast(`已触发脚本「${name}」（演示）`);
+      });
+    },
+    toggleAutomation: async (entityId, on) => {
+      return commit(`/api/home/automations/${encodeURIComponent(entityId)}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ on }),
+      }, undefined, () => toast(on ? '已启用自动化' : '已停用自动化'));
+    },
+    triggerAutomation: async (entityId, name) => {
+      return previewControl(name, `/api/home/automations/${encodeURIComponent(entityId)}/trigger`, [{ id: entityId, label: name }], () => {
+        toast(`已触发自动化「${name}」（演示）`);
+      });
+    },
+    updateHomePreference: async (entityId, patch) => {
+      return commit(`/api/home/preferences/${encodeURIComponent(entityId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }, undefined, () => toast('设备设置已保存'));
+    },
+    fetchHomeCatalog: async () => {
+      if (sourceRef.current !== 'api') return null;
+      try {
+        return await api<{ areas: HomeAreaView[]; entities: HomeEntityView[] }>('/api/home/catalog');
+      } catch (error) {
+        toast(`读取实体目录失败：${errorDetail(error)}`);
+        return null;
+      }
+    },
+    fetchHomeLogs: async (limit = 50) => {
+      if (sourceRef.current !== 'api') return [];
+      try {
+        const res = await api<{ logs: HomeControlLogView[] }>(`/api/home/logs?limit=${limit}`);
+        return res.logs;
+      } catch {
+        return [];
+      }
     },
     unbindDevice: async (id) => {
       return commit(`/api/devices/${id}`, { method: 'DELETE' }, () => {
@@ -859,7 +1543,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       }, () => toast('已记到这趟行程'));
     },
     adoptActions: async (actions, key, arrangementId) => {
-      return commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key, actions, arrangementId }) }, () => {
+      const ok = await commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key, actions, arrangementId }) }, () => {
         if (key === 'cross') {
           setItems((current) => current.map((item) => (['w1', 'w2', 'w3'].includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
           setSuggestionIndex(1);
@@ -869,6 +1553,23 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
           toast('已按衣食住行支记下：风衣、清淡午餐、北京行李和差旅账。家居动作请单独确认');
         }
       }, () => toast(key === 'cross' ? '已按衣食住行支记下：风衣、清淡午餐、北京行李和差旅账。家居动作请单独确认' : '已采纳'));
+      if (!ok) return false;
+      // Trigger L2 confirmation preview for any physical home actions proposed by the AI agent
+      const homeControls = actions.filter((a): a is { type: 'control_home'; entityId: string; action: string; params?: Record<string, unknown>; label?: string } => (
+        Boolean(a && typeof a === 'object' && (a as { type?: unknown }).type === 'control_home' && typeof (a as { entityId?: unknown }).entityId === 'string')
+      ));
+      const scriptAction = actions.find((a): a is { type: 'trigger_script'; entityId: string; label?: string } => (
+        Boolean(a && typeof a === 'object' && (a as { type?: unknown }).type === 'trigger_script' && typeof (a as { entityId?: unknown }).entityId === 'string')
+      ));
+      if (homeControls.length > 0) {
+        void value.controlBatch(
+          'AI 建议的家居控制动作',
+          homeControls.map((c) => ({ entityId: c.entityId, action: c.action, params: c.params })),
+        );
+      } else if (scriptAction) {
+        void value.triggerScript(scriptAction.entityId, scriptAction.label || scriptAction.entityId);
+      }
+      return true;
     },
     adoptProteinTip: async () => {
       const picked = pickRecipe(recipes, meals.filter((meal) => meal.date === localDate()), targets);

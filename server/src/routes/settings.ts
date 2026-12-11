@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { DEFAULT_HA_BASE } from '../adapters/home-assistant.js';
+import type { HomeBridge } from '../homeBridge.js';
 import { checkCapability, discoverModels, ModelError } from '../adapters/model.js';
 import { modelEndpoint } from '../../../shared/modelEndpoint.js';
 import { readWeather, weatherCities } from '../adapters/weather.js';
@@ -12,7 +13,7 @@ function sameModelEndpoint(left: string, right: string) {
   try { return modelEndpoint(left).apiBase === modelEndpoint(right).apiBase; } catch { return false; }
 }
 
-export function registerSettings(app: Hono, db: PrismaClient) {
+export function registerSettings(app: Hono, db: PrismaClient, bridge?: HomeBridge) {
   app.put('/api/notices', async (c) => {
     const body = await c.req.json();
     const where = { memberId: currentMemberId() };
@@ -78,7 +79,11 @@ export function registerSettings(app: Hono, db: PrismaClient) {
     const haToken = typeof body.token === 'string' && body.token ? body.token : current.haToken;
     await db.profile.update({ where: { id: 'local' }, data: { haBase: haBase || DEFAULT_HA_BASE, haToken } });
     if (haBase !== current.haBase || (typeof body.token === 'string' && body.token)) {
-      await db.sessionState.update({ where: { id: 'local' }, data: { haConnected: false, haScenes: '{}' } });
+      await db.sessionState.update({
+        where: { id: 'local' },
+        data: { haConnected: false, haRealtimeConnected: false, haLastError: '', haScenes: '{}' },
+      });
+      void bridge?.restart();
     }
     return c.json({ snapshot: await readSnapshot(db) });
   });

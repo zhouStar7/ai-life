@@ -572,16 +572,41 @@ test('personal workspace daily use in Chrome', async (t) => {
       await page.getByTestId('adopt-outfit').click();
       await page.getByRole('button', { name: '已采纳' }).waitFor();
       assert.deepEqual(await preview.getByRole('button').allTextContents(), before);
-      await page.getByLabel('排序').selectOption('wears');
+      await page.getByRole('group', { name: '排序' }).getByRole('button', { name: '穿着频次', exact: true }).click();
       const counts = await cards.locator('.wardrobe-wear strong').allTextContents();
       assert.deepEqual(counts.map((label) => Number(label.match(/\d+/)[0])), [1, 1, 1, 0]);
       await page.getByRole('button', { name: '保存到穿搭集', exact: true }).click();
       await page.getByRole('button', { name: '已保存到穿搭集' }).waitFor();
+      const calendarGrid = page.getByRole('grid', { name: /每日穿搭日历/ });
+      await calendarGrid.waitFor();
+      await calendarGrid.locator('.outfit-day.has-outfit').first().waitFor();
       const favorite = page.getByRole('button', { name: /收藏 今日推荐/ });
       await favorite.click();
       await page.getByRole('button', { name: /收藏 今日推荐/, pressed: true }).waitFor();
       await page.getByRole('button', { name: /套用 今日推荐/ }).click();
       await page.getByText('最近套用', { exact: true }).waitFor();
+      await page.getByTestId('add-outfit').click();
+      const outfitDialog = page.getByRole('dialog', { name: '记录每日穿搭' });
+      const outfitPhotoPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const todayStr = await top.locator('time').getAttribute('datetime');
+      const sampleOutfitDate = `${todayStr.slice(0, 8)}${todayStr.endsWith('-03') ? '04' : '03'}`;
+      await outfitDialog.getByLabel('穿搭日期').fill(sampleOutfitDate);
+      await outfitDialog.getByLabel('穿搭名称').fill('周四通勤 OOTD');
+      await outfitDialog.locator('input[type="file"]').setInputFiles({
+        name: 'ootd.png',
+        mimeType: 'image/png',
+        buffer: outfitPhotoPng,
+      });
+      await outfitDialog.getByAltText('穿搭配图预览').waitFor();
+      await outfitDialog.getByRole('button', { name: '保存到日历' }).click();
+      await outfitDialog.waitFor({ state: 'detached' });
+      const dayCell = calendarGrid.getByRole('button', { name: new RegExp(`${sampleOutfitDate}，周四通勤 OOTD`) });
+      await dayCell.waitFor();
+      assert.equal(await dayCell.locator('img').count(), 1);
+      await page.getByRole('button', { name: '今天', exact: true }).click();
       await page.getByRole('button', { name: '换一换' }).click();
       await page.getByRole('button', { name: '采纳穿搭' }).waitFor();
       assert.notDeepEqual(await preview.getByRole('button').allTextContents(), before);

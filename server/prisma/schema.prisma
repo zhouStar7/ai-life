@@ -8,13 +8,14 @@ datasource db {
 }
 
 model Profile {
-  id        String @id
-  name      String
-  modelBase String @default("")
-  modelName String @default("")
-  modelKey  String @default("")
-  haBase    String @default("")
-  haToken   String @default("")
+  id          String @id
+  name        String
+  modelBase   String @default("")
+  modelName   String @default("")
+  modelKey    String @default("")
+  haBase      String @default("")
+  haToken     String @default("")
+  voiceApiKey String @default("")
 }
 
 model Member {
@@ -76,15 +77,18 @@ model MemberState {
 }
 
 model SessionState {
-  id               String  @id
-  weatherOn        Boolean @default(true)
-  weatherLabel     String  @default("22°C 多云")
-  weatherCity      String  @default("")
-  weatherSource    String  @default("")
-  weatherUpdatedAt String  @default("")
-  activeScene      String?
-  haConnected      Boolean @default(false)
-  haScenes         String  @default("{}")
+  id                  String  @id
+  weatherOn           Boolean @default(true)
+  weatherLabel        String  @default("22°C 多云")
+  weatherCity         String  @default("")
+  weatherSource       String  @default("")
+  weatherUpdatedAt    String  @default("")
+  activeScene         String?
+  haConnected         Boolean @default(false)
+  haRealtimeConnected Boolean @default(false)
+  haSyncedAt          String  @default("")
+  haLastError         String  @default("")
+  haScenes            String  @default("{}")
 }
 
 model WardrobeItem {
@@ -115,37 +119,121 @@ model Outfit {
   name     String
   itemIds  String
   favorite Boolean
+  date     String  @default("")
+  photo    String  @default("")
+  note     String  @default("")
+
+  @@index([memberId])
+  @@index([memberId, date])
+}
+
+model DietPhoto {
+  id       String @id
+  memberId String @default("local")
+  data     String
 
   @@index([memberId])
 }
 
 model Meal {
-  id       String @id
-  memberId String @default("local")
-  slot     String
-  name     String
-  time     String
-  date     String
-  kcal     Int
-  protein  Int
-  carb     Int
-  fat      Int
+  id        String @id
+  memberId  String @default("local")
+  slot      String
+  name      String
+  time      String
+  date      String
+  kcal      Int
+  protein   Int
+  carb      Int
+  fat       Int
+  photo     String @default("")
+  itemsJson String @default("[]")
+  accuracy  String @default("estimated")
+  source    String @default("manual")
+  recipeId  String @default("")
+  servings  Float  @default(1)
+  note      String @default("")
 
   @@index([memberId])
 }
 
 model Recipe {
-  id       String @id
-  memberId String @default("local")
-  name     String
-  tags     String
-  slot     String
-  kcal     Int
-  protein  Int
-  carb     Int
-  fat      Int
+  id              String @id
+  memberId        String @default("local")
+  name            String
+  tags            String
+  slot            String
+  kcal            Int
+  protein         Int
+  carb            Int
+  fat             Int
+  servings        Float  @default(1)
+  prepMinutes     Int    @default(0)
+  ingredientsJson String @default("[]")
+  stepsJson       String @default("[]")
+  sourceUrl       String @default("")
+  sourcePlatform  String @default("manual")
+  cover           String @default("")
+  notes           String @default("")
 
   @@index([memberId])
+}
+
+model MealPlan {
+  id              String   @id
+  memberId        String   @default("local")
+  date            String
+  slot            String
+  recipeId        String   @default("")
+  title           String
+  plannedServings Float    @default(1)
+  status          String   @default("planned")
+  mealId          String   @default("")
+  note            String   @default("")
+  createdAt       DateTime @default(now())
+
+  @@index([memberId, date])
+}
+
+model PantryItem {
+  id               String   @id
+  memberId         String   @default("local")
+  name             String
+  normalizedName   String
+  category         String   @default("其他")
+  storage          String   @default("冷藏")
+  trackingMode     String   @default("quantity")
+  quantity         Float?
+  unit             String   @default("")
+  stockStatus      String   @default("plenty")
+  purchasedAt      String   @default("")
+  expiresAt        String?
+  remindDaysBefore Int      @default(3)
+  note             String   @default("")
+  updatedAt        DateTime @updatedAt
+
+  @@index([memberId, storage])
+  @@index([memberId, normalizedName])
+}
+
+model ShoppingItem {
+  id             String   @id
+  memberId       String   @default("local")
+  name           String
+  normalizedName String
+  category       String   @default("其他")
+  quantity       Float?
+  unit           String   @default("")
+  rawAmount      String   @default("")
+  status         String   @default("need_buy")
+  pantrySummary  String   @default("")
+  sourcePlanIds  String   @default("[]")
+  dateRange      String   @default("")
+  checked        Boolean  @default(false)
+  pantrySynced   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  @@index([memberId, status])
 }
 
 model NutritionTarget {
@@ -158,15 +246,103 @@ model NutritionTarget {
 }
 
 model Device {
-  id         String  @id
-  name       String
-  room       String
-  kind       String
-  on         Boolean
-  paramLabel String?
-  paramValue String?
-  offline    Boolean @default(false)
-  source     String  @default("demo")
+  id               String   @id
+  name             String
+  room             String
+  kind             String
+  on               Boolean
+  paramLabel       String?
+  paramValue       String?
+  offline          Boolean  @default(false)
+  source           String   @default("demo")
+  domain           String   @default("")
+  state            String   @default("")
+  areaId           String   @default("")
+  floorName        String   @default("")
+  haDeviceId       String   @default("")
+  haDeviceName     String   @default("")
+  manufacturer     String   @default("")
+  model            String   @default("")
+  deviceClass      String   @default("")
+  unit             String   @default("")
+  entityCategory   String   @default("")
+  haDisabled       Boolean  @default(false)
+  haHidden         Boolean  @default(false)
+  isPrimary        Boolean  @default(true)
+  attributesJson   String   @default("{}")
+  capabilitiesJson String   @default("{}")
+  lastChanged      String   @default("")
+  lastConfirmedAt  String   @default("")
+  updatedAt        DateTime @default(now()) @updatedAt
+
+  @@index([source, domain])
+  @@index([haDeviceId])
+}
+
+model HomeArea {
+  id        String @id
+  name      String
+  floorId   String @default("")
+  floorName String @default("")
+  sortOrder Int    @default(0)
+}
+
+model HomeEntityPreference {
+  entityId     String  @id
+  pinned       Boolean @default(false)
+  visibility   String  @default("auto")
+  customName   String  @default("")
+  voiceAliases String  @default("[]")
+  customRoom   String  @default("")
+  safetyLevel  String  @default("auto")
+  sortOrder    Int     @default(0)
+}
+
+model HomeControlLog {
+  id         String   @id
+  memberId   String   @default("local")
+  memberName String   @default("")
+  entityId   String
+  entityName String
+  action     String
+  paramsJson String   @default("{}")
+  via        String   @default("home-assistant")
+  outcome    String   @default("confirmed")
+  status     String
+  error      String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model VoiceSpeaker {
+  id              String   @id
+  name            String
+  mode            String   @default("homemate")
+  haEntityId      String   @default("")
+  areaId          String   @default("")
+  defaultMemberId String   @default("local")
+  allowL1Voice    Boolean  @default(true)
+  allowL2Confirm  Boolean  @default(true)
+  enabled         Boolean  @default(true)
+  updatedAt       DateTime @default(now()) @updatedAt
+}
+
+model HomeLayout {
+  id          String   @id
+  name        String
+  active      Boolean  @default(false)
+  version     Int      @default(1)
+  layoutJson  String   @default("{}")
+  floorplanId String   @default("")
+  updatedAt   DateTime @default(now()) @updatedAt
+}
+
+model HomeFloorplanImage {
+  id        String   @id
+  mime      String
+  data      String
+  createdAt DateTime @default(now())
 }
 
 model Alert {
@@ -198,6 +374,7 @@ model Expense {
   id          String      @id
   memberId    String      @default("local")
   tag         String
+  subCategory String      @default("")
   amountCents BigInt
   date        String
   merchant    String

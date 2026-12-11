@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -7,27 +8,63 @@ import { contextualDb, requestContext } from './requestContext.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAgent } from './routes/agent.js';
 import { registerDiet } from './routes/diet.js';
+import { registerPantry } from './routes/pantry.js';
+import { registerShopping } from './routes/shopping.js';
 import { registerQuickMeal } from './routes/quickMeal.js';
 import { registerHome } from './routes/home.js';
+import { registerHomeLayout } from './routes/homeLayout.js';
+import { HomeBridge } from './homeBridge.js';
+import { syncHome } from './homeLink.js';
 import { registerSearch } from './routes/search.js';
 import { registerSettings } from './routes/settings.js';
 import { registerSnapshot } from './routes/snapshot.js';
 import { registerSpending } from './routes/spending.js';
 import { registerTravel } from './routes/travel.js';
+import { registerVoice } from './routes/voice.js';
 import { registerWardrobe } from './routes/wardrobe.js';
 
 const publicAuth = new Set([
   'GET /api/auth/session', 'POST /api/auth/register', 'POST /api/auth/login', 'POST /api/auth/logout',
 ]);
 
-function ownerOnly(method: string, path: string) {
-  return (method === 'PUT' && (path === '/api/model' || path === '/api/home'))
-    || (method === 'POST' && (path === '/api/model/check' || path === '/api/devices/bind-sample' || /^\/api\/home\/scenes\/[^/]+$/.test(path)))
-    || (method === 'DELETE' && /^\/api\/devices\/[^/]+$/.test(path));
+const voiceBearerPaths = new Set([
+  'GET /api/voice/v1/models',
+  'POST /api/voice/v1/chat/completions',
+  'POST /api/voice/ingress',
+]);
+
+function sameSecret(left: string, right: string) {
+  if (!left || !right) return false;
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?: boolean; shortcutToken?: string } = {}) {
+function ownerOnly(method: string, path: string) {
+  return (method === 'PUT' && (path === '/api/model' || path === '/api/home' || /^\/api\/home\/layouts\/[^/]+$/.test(path)))
+    || (method === 'GET' && (path === '/api/home/catalog' || path === '/api/voice/config'))
+    || (method === 'PATCH' && /^\/api\/home\/preferences\/[^/]+$/.test(path))
+    || (method === 'POST' && (
+      path === '/api/model/check'
+      || path === '/api/devices/bind-sample'
+      || /^\/api\/home\/scenes\/[^/]+$/.test(path)
+      || path === '/api/home/layouts'
+      || path === '/api/home/layouts/generate'
+      || path === '/api/home/layouts/floorplan'
+      || /^\/api\/home\/layouts\/[^/]+\/activate$/.test(path)
+      || path === '/api/voice/key/rotate'
+      || path === '/api/voice/speakers'
+      || path === '/api/voice/tts-test'
+    ))
+    || (method === 'DELETE' && (/^\/api\/devices\/[^/]+$/.test(path) || /^\/api\/voice\/speakers\/[^/]+$/.test(path) || /^\/api\/home\/layouts\/[^/]+$/.test(path)));
+}
+
+export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?: boolean; shortcutToken?: string; realtimeHome?: boolean; bridge?: HomeBridge } = {}) {
   const db = contextualDb(rawDb);
+  const bridge = options.bridge ?? new HomeBridge(rawDb, { realtime: options.realtimeHome === true });
+  bridge.setSyncHandler(async () => {
+    await syncHome(rawDb, bridge);
+  });
   const app = new Hono();
   app.onError((error, c) => {
     if (error instanceof HTTPException) return error.getResponse();
@@ -51,6 +88,17 @@ export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?:
     if (method === 'POST' && path === '/api/shortcuts/meal-drafts') {
       return requestContext.run({ memberId: await accountOwnerId(rawDb) }, next);
     }
+    if (voiceBearerPaths.has(`${method} ${path}`)) {
+      const authHeader = c.req.header('authorization') ?? '';
+      if (authHeader.startsWith('Bearer ')) {
+        const supplied = authHeader.slice(7).trim();
+        const profile = await rawDb.profile.findUnique({ where: { id: 'local' }, select: { voiceApiKey: true } });
+        if (profile?.voiceApiKey && sameSecret(supplied, profile.voiceApiKey)) {
+          return requestContext.run({ memberId: await accountOwnerId(rawDb) }, next);
+        }
+        return c.json({ error: 'unauthorized' }, 401);
+      }
+    }
     const session = await sessionFromRequest(rawDb, c);
     const expected = c.req.header('x-account-session');
     if (!session || (expected && expected !== session.hint)) return c.json({ error: 'unauthorized' }, 401);
@@ -66,12 +114,16 @@ export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?:
   registerSnapshot(app, db);
   registerWardrobe(app, db);
   registerDiet(app, db);
+  registerPantry(app, db);
+  registerShopping(app, db);
   registerQuickMeal(app, db, options.shortcutToken);
-  registerHome(app, db);
+  registerHome(app, db, bridge);
+  registerHomeLayout(app, db);
+  registerVoice(app, rawDb, bridge, options.demo === true);
   registerTravel(app, db);
   registerSpending(app, db);
   registerSearch(app, db);
-  registerSettings(app, db);
+  registerSettings(app, db, bridge);
   registerAgent(app, db, options.demo === true);
   return app;
 }

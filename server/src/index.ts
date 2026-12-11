@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import { configureDatabase } from './databaseEnvironment.js';
 import { secureLegacyCredentials } from './auth.js';
 import { createApp } from './app.js';
+import { HomeBridge } from './homeBridge.js';
 import { seedIfEmpty } from './seed.js';
 
 const mode = configureDatabase();
@@ -16,11 +17,14 @@ if (mode === 'personal' && await secureLegacyCredentials(db, process.env.AI_LIFE
 }
 const port = Number(process.env.PORT || 8787);
 const hostname = process.env.HOST || '127.0.0.1';
+const homeBridge = new HomeBridge(db, { realtime: mode === 'personal' });
 const app = createApp(db, {
   auth: mode === 'personal',
   demo: mode === 'demo',
   shortcutToken: mode === 'personal' ? process.env.AI_LIFE_SHORTCUT_TOKEN : undefined,
+  bridge: homeBridge,
 });
+void homeBridge.start();
 const webRoot = process.env.AI_LIFE_WEB_ROOT;
 if (webRoot) {
   accessSync(join(webRoot, 'index.html'), constants.R_OK);

@@ -299,3 +299,72 @@ test('configured model uses closet IDs and falls back when no valid choice is re
     await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
   }
 });
+
+test('daily outfits support dates, private OOTD photos, editing, and deletion cleanup', async () => {
+  const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=';
+  const owner = `ailife=${await openSession(db, 'local')}`;
+  const peer = `ailife=${await openSession(db, 'wardrobe-peer')}`;
+  const app = createApp(db, { auth: true });
+  const write = (pathname: string, body?: unknown, cookie = owner, method = 'POST') => app.request(pathname, {
+    method,
+    headers: { cookie, 'content-type': 'application/json', 'idempotency-key': `outfit-test-${crypto.randomUUID()}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  // Same-date duplicate check vs different date allowed
+  const day1 = await write('/api/outfits', { name: '周一通勤', date: '2026-12-07', itemIds: ['w1', 'w2'], note: '晴朗' });
+  assert.equal(day1.status, 200);
+  const day1Body = await day1.json();
+  assert.equal(day1Body.duplicate, false);
+  const day1Outfit = day1Body.snapshot.outfits.find((row: { id: string }) => row.id === day1Body.id);
+  assert.equal(day1Outfit.date, '2026-12-07');
+  assert.equal(day1Outfit.note, '晴朗');
+  assert.equal(day1Outfit.photo, '');
+
+  const sameDayDup = await write('/api/outfits', { name: '重复', date: '2026-12-07', itemIds: ['w1', 'w2'] });
+  assert.equal(sameDayDup.status, 200);
+  assert.equal((await sameDayDup.json()).duplicate, true);
+
+  const day2 = await write('/api/outfits', { name: '周二通勤', date: '2026-12-08', itemIds: ['w1', 'w2'] });
+  assert.equal(day2.status, 200);
+  assert.equal((await day2.json()).duplicate, false);
+
+  // Photo-only daily outfit with private serving
+  const photoOnly = await write('/api/outfits', { name: '全身 OOTD', date: '2026-12-09', itemIds: [], photo, note: '镜前自拍' });
+  assert.equal(photoOnly.status, 200);
+  const photoBody = await photoOnly.json();
+  const saved = photoBody.snapshot.outfits.find((row: { id: string }) => row.id === photoBody.id);
+  assert.match(saved.photo, /^\/api\/outfits\/[^/]+\/photo\?v=/);
+
+  const fetched = await app.request(saved.photo, { headers: { cookie: owner } });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get('cache-control'), 'private, no-store');
+  assert.equal(fetched.headers.get('content-type'), 'image/png');
+  assert.equal(Buffer.from(await fetched.arrayBuffer()).toString('base64'), photo.split(',')[1]);
+  assert.equal((await app.request(saved.photo)).status, 401);
+  assert.equal((await app.request(saved.photo, { headers: { cookie: peer } })).status, 404);
+  assert.equal((await write(`/api/outfits/${saved.id}`, { name: '偷改' }, peer, 'PATCH')).status, 404);
+  assert.equal((await write(`/api/outfits/${saved.id}`, undefined, peer, 'DELETE')).status, 404);
+
+  // PATCH preserves photo URL when unchanged, updates fields, and rejects empty outfit
+  const patched = await write(`/api/outfits/${saved.id}`, {
+    name: '周三 OOTD', date: '2026-12-10', itemIds: ['w1'], photo: saved.photo, note: '加了白衬衫',
+  }, owner, 'PATCH');
+  assert.equal(patched.status, 200);
+  const patchedOutfit = (await patched.json()).snapshot.outfits.find((row: { id: string }) => row.id === saved.id);
+  assert.equal(patchedOutfit.name, '周三 OOTD');
+  assert.equal(patchedOutfit.date, '2026-12-10');
+  assert.deepEqual(patchedOutfit.itemIds, ['w1']);
+  assert.equal(patchedOutfit.photo, saved.photo);
+  assert.equal((await write(`/api/outfits/${saved.id}`, { itemIds: [], photo: '' }, owner, 'PATCH')).status, 400);
+
+  // Apply then delete clears activeOutfitId and deletes unused photo
+  assert.equal((await write(`/api/outfits/${saved.id}/apply`, {}, owner, 'POST')).status, 200);
+  const removed = await write(`/api/outfits/${saved.id}`, undefined, owner, 'DELETE');
+  assert.equal(removed.status, 200);
+  const removedSnap = (await removed.json()).snapshot;
+  assert.equal(removedSnap.activeOutfitId, null);
+  assert.equal(removedSnap.outfits.some((row: { id: string }) => row.id === saved.id), false);
+  assert.equal((await app.request(saved.photo, { headers: { cookie: owner } })).status, 404);
+  assert.equal(await db.wardrobePhoto.count(), 0);
+});

@@ -17,6 +17,12 @@ export function TravelPage() {
   const today = useLocalDate();
   const [month, setMonth] = useState(reportMonth(today));
   const done = trip ? trip.packing.filter((item) => item.done).length : 0;
+  const homeEntities = store.home.entities ?? [];
+  const activeAppliances = homeEntities.length > 0
+    ? homeEntities.filter((e) => ['light', 'climate', 'media_player', 'fan', 'switch', 'humidifier'].includes(e.domain) && e.isPrimary && e.visibility !== 'hide' && !e.offline && e.on && e.effectiveSafety !== 'L3')
+    : [];
+  const openOpenings = homeEntities.filter((e) => e.domain === 'binary_sensor' && ['door', 'window', 'opening'].includes(e.deviceClass) && e.state === 'on' && !e.offline);
+  const unlockedLocks = homeEntities.filter((e) => e.domain === 'lock' && e.state === 'unlocked' && !e.offline);
 
   return (
     <>
@@ -88,6 +94,41 @@ export function TravelPage() {
           <aside className="stack">
             <article className="card suggestion">
               <h2>出行准备包</h2>
+              {(activeAppliances.length > 0 || openOpenings.length > 0 || unlockedLocks.length > 0) ? (
+                <div className="note" style={{ marginBottom: 10 }}>
+                  <strong>出发前家居检查</strong>
+                  {activeAppliances.length > 0 ? (
+                    <p style={{ margin: '4px 0' }}>
+                      开启中设备（{activeAppliances.length}）：{activeAppliances.slice(0, 4).map((e) => e.name).join('、')}{activeAppliances.length > 4 ? '等' : ''}
+                    </p>
+                  ) : null}
+                  {openOpenings.length > 0 ? (
+                    <p style={{ margin: '4px 0', color: 'var(--danger)' }}>
+                      未关门窗：{openOpenings.map((e) => e.name).join('、')}
+                    </p>
+                  ) : null}
+                  {unlockedLocks.length > 0 ? (
+                    <p style={{ margin: '4px 0', color: 'var(--danger)' }}>
+                      门锁未上锁：{unlockedLocks.map((e) => e.name).join('、')}
+                    </p>
+                  ) : null}
+                  <div className="row-actions" style={{ marginTop: 8 }}>
+                    {activeAppliances.length > 0 ? (
+                      <button
+                        type="button"
+                        className="btn-ghost small"
+                        onClick={() => void store.controlBatch(
+                          '出发前关闭开启中设备',
+                          activeAppliances.map((e) => ({ entityId: e.id, action: 'turn_off' })),
+                        )}
+                      >
+                        预览关闭这 {activeAppliances.length} 台
+                      </button>
+                    ) : null}
+                    <button type="button" className="btn-ghost small" onClick={() => store.applyScene('离家')}>预览离家场景</button>
+                  </div>
+                </div>
+              ) : null}
               <button type="button" className="btn" onClick={() => { void store.runChain(trip.id, month).then(setChain); }}>预览准备包</button>
               {chain && chain.trip.id === trip.id && chain.budget.month === month ? (
                 <div className="note" style={{ marginTop: 12 }}>

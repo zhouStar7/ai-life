@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { monthExpenses, percentChange, reportMonth, share, yuan } from '../format';
-import { isMonth, spendingSummary } from '../../../shared/spending';
+import { reportMonth, share, yuan } from '../format';
+import {
+  isMonth,
+  shiftWeek,
+  shiftYear,
+  spendingSettlement,
+  type SettlementGranularity,
+  type SpendingSettlementResult,
+} from '../../../shared/spending';
+import { FOOD_SUBCATEGORIES } from '../../../shared/diet';
 import { localDate, useLocalDate } from '../localDate';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { useStore } from '../store';
@@ -16,29 +24,110 @@ const TAG_COLOR: Record<SpendTag, string> = {
   行: 'var(--tag-travel)',
 };
 
+const GRANULARITY_LABELS: Record<SettlementGranularity, string> = {
+  week: '周结算',
+  month: '月结算',
+  year: '年结算',
+};
+
+function isYmd(value: string | null): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
 export function SpendingPage() {
   const store = useStore();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const today = useLocalDate();
+
   const tagParam = params.get('tag');
   const tag = SPEND_TAGS.includes(tagParam as SpendTag) ? (tagParam as SpendTag) : '全部';
+
+  const granParam = params.get('granularity');
+  const granularity: SettlementGranularity =
+    granParam === 'week' || granParam === 'month' || granParam === 'year' ? granParam : 'month';
+
+  const requestedDate = params.get('date');
+  const requestedMonth = params.get('month');
+  const defaultAnchor = store.demoMode ? '2026-09-20' : today;
+  const anchorDate = isYmd(requestedDate)
+    ? requestedDate
+    : (isMonth(requestedMonth) ? `${requestedMonth}-01` : (granularity === 'month' ? `${reportMonth(today)}-01` : defaultAnchor));
+  const periodMonth = anchorDate.slice(0, 7);
+
   const [adding, setAdding] = useState(false);
   const [billRows, setBillRows] = useState<BillDraft[] | null>(null);
   const [readingBill, setReadingBill] = useState(false);
+  const [remoteSettlement, setRemoteSettlement] = useState<{ key: string; data: SpendingSettlementResult } | null>(null);
   const csvRef = useRef<HTMLInputElement>(null);
   const shotRef = useRef<HTMLInputElement>(null);
-  const today = useLocalDate();
-  const requestedMonth = params.get('month');
-  const period = isMonth(requestedMonth) ? requestedMonth : reportMonth(today);
-  const { monthTotal: total, byTag, trend } = spendingSummary(store.expenses, period, (row) => BigInt(Math.round(row.amount * 100)));
-  const ledgerParams = new URLSearchParams({ month: period, limit: String(LEDGER_PAGE_SIZE) });
-  if (tag !== '全部') ledgerParams.set('tag', tag);
-  const previous = trend[4].amount;
-  const change = previous > 0 ? percentChange(total, previous) : null;
-  const remain = store.budgets.total - total;
-  const parts = SPEND_TAGS.map((tag) => ({ tag, amount: byTag[tag] }));
+
+  const localSettlement = useMemo(
+    () => spendingSettlement(
+      store.expenses,
+      { granularity, anchorDate, tag: tag === '全部' ? null : tag },
+      (row) => BigInt(Math.round(row.amount * 100)),
+    ),
+    [store.expenses, granularity, anchorDate, tag],
+  );
+
+  const settlementQuery = useMemo(() => {
+    const q = new URLSearchParams({ granularity, date: anchorDate });
+    if (tag !== '全部') q.set('tag', tag);
+    return q.toString();
+  }, [granularity, anchorDate, tag]);
+
+  const settlementVersionKey = `${settlementQuery}:${store.expenses.length}:${store.expenses[0]?.id ?? ''}`;
+
+  useEffect(() => {
+    if (!store.online) return;
+    const controller = new AbortController();
+    void api<SpendingSettlementResult>(`/api/spending/settlement?${settlementQuery}`, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setRemoteSettlement({ key: settlementVersionKey, data });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [store.online, settlementQuery, settlementVersionKey]);
+
+  const settlement = remoteSettlement?.key === settlementVersionKey ? remoteSettlement.data : localSettlement;
+  const { total, prevTotal, changePercent: change, average, averageLabel, buckets, byTag, bySubCategory, topMerchants, peakBucket, range } = settlement;
+
+  const allTagTotal = SPEND_TAGS.reduce((sum, t) => sum + byTag[t], 0);
+  const remain = store.budgets.total - allTagTotal;
+  const parts = SPEND_TAGS.map((t) => ({ tag: t, amount: byTag[t] }));
   const gradient = donut(parts.map((part) => ({ color: TAG_COLOR[part.tag], value: part.amount })));
-  const peak = Math.max(...trend.map((item) => item.amount), 1);
+  const peak = Math.max(...buckets.map((item) => item.amount), 1);
+
+  const ledgerParams = new URLSearchParams({
+    from: range.start,
+    to: range.end,
+    limit: String(LEDGER_PAGE_SIZE),
+  });
+  if (granularity === 'month') ledgerParams.set('month', periodMonth);
+  if (tag !== '全部') ledgerParams.set('tag', tag);
+
+  function updateSearch(patch: { granularity?: SettlementGranularity; date?: string; month?: string; tag?: string }) {
+    const next = new URLSearchParams(params);
+    const nextGran = patch.granularity ?? granularity;
+    if (nextGran === 'month') next.delete('granularity');
+    else next.set('granularity', nextGran);
+
+    if (patch.month !== undefined) {
+      next.set('month', patch.month);
+      next.set('date', `${patch.month}-01`);
+    } else if (patch.date !== undefined) {
+      next.set('date', patch.date);
+      if (nextGran === 'month') next.set('month', patch.date.slice(0, 7));
+      else next.delete('month');
+    }
+
+    if (patch.tag !== undefined) {
+      if (patch.tag === '全部') next.delete('tag');
+      else next.set('tag', patch.tag);
+    }
+    setParams(next);
+  }
 
   async function onBillFile(file: File | undefined, kind: 'csv' | 'image') {
     if (!file) return;
@@ -53,13 +142,6 @@ export function SpendingPage() {
     if (rows) setBillRows(rows);
   }
 
-  function selectFilter(key: 'tag' | 'month', value: string) {
-    const next = new URLSearchParams(params);
-    if (key === 'tag' && value === '全部') next.delete(key);
-    else next.set(key, value);
-    setParams(next);
-  }
-
   const showFilter = !store.home.connected && store.alerts.some((alert) => alert.id === 'a-filter' && !alert.handled);
   const tips = [
     { id: 'save-food', text: '餐饮里外卖偏多，本周可以换成两顿自炊。', href: '/diet', action: '去饮食' },
@@ -67,14 +149,62 @@ export function SpendingPage() {
     ...(showFilter ? [{ id: 'save-filter', text: '净水器滤芯剩余 8%，更换前可以先比价。', href: '/home', action: '去家居' }] : []),
   ];
 
+  const periodNoun = granularity === 'week' ? '本周' : granularity === 'month' ? '本月' : '本年';
+  const compareLabel = granularity === 'week' ? '环比上周' : granularity === 'month' ? '环比上月' : '同比上年';
+  const trendTitle = granularity === 'week' ? '本周每日趋势' : granularity === 'month' ? '近 6 个月趋势' : `${anchorDate.slice(0, 4)} 年 1–12 月趋势`;
+  const subCatTotal = bySubCategory.reduce((sum, item) => sum + item.amount, 0);
+
   return (
     <>
       <header className="page-head">
-        <div>
+        <div className="stack" style={{ gap: 10 }}>
           <h1 className="display" style={{ fontSize: 32 }}>支出统计</h1>
-          <Field label="统计月份">
-            <input type="month" value={period} onChange={(event) => { if (isMonth(event.target.value)) selectFilter('month', event.target.value); }} />
-          </Field>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="pills" role="tablist" aria-label="结算周期">
+              {(['week', 'month', 'year'] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  role="tab"
+                  aria-selected={granularity === g}
+                  data-testid={`settlement-${g}`}
+                  className={granularity === g ? 'pill active' : 'pill'}
+                  onClick={() => updateSearch({ granularity: g, date: anchorDate })}
+                >
+                  {GRANULARITY_LABELS[g]}
+                </button>
+              ))}
+            </div>
+
+            {granularity === 'week' && (
+              <div className="chips">
+                <button type="button" className="btn-ghost small" onClick={() => updateSearch({ date: shiftWeek(anchorDate, -1) })}>‹ 上一周</button>
+                <span className="chip" data-testid="week-range-label">{range.label}</span>
+                <button type="button" className="btn-ghost small" onClick={() => updateSearch({ date: shiftWeek(anchorDate, 1) })}>下一周 ›</button>
+                <button type="button" className="btn-text small" onClick={() => updateSearch({ date: defaultAnchor })}>本周</button>
+              </div>
+            )}
+
+            {granularity === 'month' && (
+              <Field label="统计月份">
+                <input
+                  type="month"
+                  value={periodMonth}
+                  onChange={(event) => {
+                    if (isMonth(event.target.value)) updateSearch({ month: event.target.value });
+                  }}
+                />
+              </Field>
+            )}
+
+            {granularity === 'year' && (
+              <div className="chips">
+                <button type="button" className="btn-ghost small" onClick={() => updateSearch({ date: shiftYear(anchorDate, -1) })}>‹ 上一年</button>
+                <span className="chip" data-testid="year-range-label">{anchorDate.slice(0, 4)} 年</span>
+                <button type="button" className="btn-ghost small" onClick={() => updateSearch({ date: shiftYear(anchorDate, 1) })}>下一年 ›</button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="row-actions">
           <button type="button" className="btn-ghost" data-testid="import-bills" disabled={readingBill} onClick={() => { setBillRows([]); }}>
@@ -83,88 +213,167 @@ export function SpendingPage() {
           <button type="button" className="btn" data-testid="add-expense" onClick={() => setAdding(true)}>记一笔</button>
         </div>
       </header>
+
+      {tag !== '全部' && (
+        <div className="chips" style={{ marginBottom: 12 }}>
+          <span className="chip">当前聚焦模块：{tag}（{range.label}）</span>
+          <button type="button" className="btn-text small" onClick={() => updateSearch({ tag: '全部' })}>查看全口径消费</button>
+        </div>
+      )}
+
       <section className="grid-4">
-        <article className="card kpi"><span>本月总支出</span><strong>{yuan(total)}</strong></article>
         <article className="card kpi">
-          <span>环比上月</span>
-          <strong className={change ? (change > 0 ? 'up' : 'down') : undefined}>{change === null ? '上月无支出' : `${change > 0 ? '↑ ' : change < 0 ? '↓ ' : ''}${Math.abs(change)}%`}</strong>
+          <span>{periodNoun}{tag !== '全部' ? `「${tag}」` : ''}总支出</span>
+          <strong data-testid="settlement-total">{yuan(total)}</strong>
         </article>
         <article className="card kpi">
-          <span>{store.budgets.total > 0 ? '预算剩余 / 总预算' : '月预算'}</span>
-          <strong>{store.budgets.total > 0 ? `${yuan(Math.max(0, remain))} / ${yuan(store.budgets.total)}` : '未设置'}</strong>
+          <span>{compareLabel}</span>
+          <strong className={change ? (change > 0 ? 'up' : 'down') : undefined}>
+            {change === null
+              ? (prevTotal === 0 ? '上期无支出' : '—')
+              : `${change > 0 ? '↑ ' : change < 0 ? '↓ ' : ''}${Math.abs(change)}%`}
+          </strong>
+          {prevTotal > 0 && <p className="muted" style={{ margin: '4px 0 0', fontSize: 12 }}>上期 {yuan(prevTotal)}</p>}
         </article>
         <article className="card kpi">
-          <span>整体进度</span>
-          <strong>{store.budgets.total > 0 ? `${Math.min(100, Math.round((total / store.budgets.total) * 100))}%` : '—'}</strong>
-          {store.budgets.total > 0 ? <Progress value={total} max={store.budgets.total} /> : <p className="muted">先在设置里写下月预算。</p>}
+          <span>{averageLabel}</span>
+          <strong>{yuan(average)}</strong>
+        </article>
+        <article className="card kpi">
+          {granularity === 'month' && tag === '全部' ? (
+            <>
+              <span>{store.budgets.total > 0 ? '预算剩余 / 总预算' : '月预算'}</span>
+              <strong>{store.budgets.total > 0 ? `${yuan(Math.max(0, remain))} / ${yuan(store.budgets.total)}` : '未设置'}</strong>
+              {store.budgets.total > 0 ? <Progress value={allTagTotal} max={store.budgets.total} /> : <p className="muted">先在设置里写下月预算。</p>}
+            </>
+          ) : (
+            <>
+              <span>{granularity === 'year' ? '最高消费月份' : '单日峰值'}</span>
+              <strong>{peakBucket ? `${peakBucket.label} · ${yuan(peakBucket.amount)}` : '暂无消费'}</strong>
+            </>
+          )}
         </article>
       </section>
-      {store.budgets.total <= 0 ? <p className="note" style={{ marginBottom: 14 }}>还没有月预算。下面先按实际支出展示，预算可以去设置里补。</p> : null}
+
+      {granularity === 'month' && store.budgets.total <= 0 ? (
+        <p className="note" style={{ marginBottom: 14 }}>还没有月预算。下面先按实际支出展示，预算可以去设置里补。</p>
+      ) : null}
+
       <section className="grid-4">
         {parts.map((part) => (
-          <button type="button" key={part.tag} className="card stat link-card" onClick={() => selectFilter('tag', part.tag)}>
+          <button
+            type="button"
+            key={part.tag}
+            className="card stat link-card"
+            style={tag === part.tag ? { borderColor: 'var(--primary)' } : undefined}
+            onClick={() => updateSearch({ tag: tag === part.tag ? '全部' : part.tag })}
+          >
             <span className={`tag tag-${part.tag}`}>{part.tag}</span>
             <strong>{yuan(part.amount)}</strong>
-            <span>占 {share(part.amount, total)}%</span>
+            <span>占 {share(part.amount, allTagTotal)}%</span>
           </button>
         ))}
       </section>
+
       <section className="grid-2">
         <article className="card">
-          <h2>本月占比</h2>
-          {total === 0 ? <Empty title="这个月还没有流水" desc="记一笔之后，环图会按衣食住行分开。" /> : (
+          <h2>{periodNoun}分类占比</h2>
+          {allTagTotal === 0 ? <Empty title={`${periodNoun}还没有流水`} desc="记一笔之后，环图会按衣食住行分开。" /> : (
             <>
               <div className="donut" style={{ background: gradient }}>
-                <div className="donut-hole"><strong>{yuan(total)}</strong><span>本月</span></div>
+                <div className="donut-hole"><strong>{yuan(allTagTotal)}</strong><span>{periodNoun}</span></div>
               </div>
               <div className="legend">
                 {parts.map((part) => (
-                  <span key={part.tag}><i style={{ background: TAG_COLOR[part.tag] }} />{part.tag} {share(part.amount, total)}%</span>
+                  <span key={part.tag}><i style={{ background: TAG_COLOR[part.tag] }} />{part.tag} {share(part.amount, allTagTotal)}%</span>
                 ))}
               </div>
             </>
           )}
         </article>
         <article className="card">
-          <h2>近 6 个月</h2>
+          <h2>{trendTitle}{tag !== '全部' ? `（${tag}）` : ''}</h2>
           <div className="trend">
-            {trend.map((item) => (
-              <div className={item.month === period ? 'trend-col now' : 'trend-col'} key={item.month} title={`${item.month} · ${yuan(item.amount)}`}>
+            {buckets.map((item) => (
+              <div className={item.current ? 'trend-col now' : 'trend-col'} key={item.key} title={`${item.key} · ${yuan(item.amount)}`}>
                 <b aria-hidden="true" style={{ height: `${(item.amount / peak) * 100}%`, minHeight: 0 }} />
                 <span>{item.label}</span>
               </div>
             ))}
           </div>
-          <details><summary>查看每月金额</summary>
-            <dl>{trend.map((item) => <div className="macro-label" key={item.month}><dt>{item.month}</dt><dd>{yuan(item.amount)}</dd></div>)}</dl>
+          <details>
+            <summary>查看各期金额明细</summary>
+            <dl>{buckets.map((item) => <div className="macro-label" key={item.key}><dt>{item.key}</dt><dd>{yuan(item.amount)}</dd></div>)}</dl>
           </details>
         </article>
       </section>
-      <article className="card" style={{ marginBottom: 14 }}>
-        <h2>分模块预算</h2>
-        {SPEND_TAGS.map((item) => {
-          const spent = byTag[item];
-          const budget = store.budgets[item];
-          return (
-            <div className="macro" key={item}>
-              <div className="macro-label"><span>{item}</span><span>{yuan(spent)} / {budget > 0 ? yuan(budget) : '未设'}</span></div>
-              <Progress value={spent} max={budget || spent || 1} />
+
+      {(bySubCategory.length > 0 || tag === '食') && (
+        <article className="card" style={{ marginBottom: 14 }}>
+          <h2>{periodNoun}{tag === '食' ? '餐饮' : '细分'}子分类拆解</h2>
+          {bySubCategory.length === 0 ? (
+            <p className="muted" style={{ margin: '6px 0 0' }}>
+              本期暂无带二级分类的账单。在记一笔或饮食页快捷记账时选「买菜食材 / 外卖 / 堂食 / 零食饮品」，这里会自动拆出结构占比。
+            </p>
+          ) : (
+            <div style={{ marginTop: 8 }}>
+              {bySubCategory.map((item) => (
+                <div className="subcat-bar-row" key={item.name}>
+                  <span style={{ fontSize: 13, fontWeight: 500 }}>{item.name}</span>
+                  <div className="subcat-bar-track">
+                    <div className="subcat-bar-fill" style={{ width: `${Math.max(4, share(item.amount, subCatTotal))}%` }} />
+                  </div>
+                  <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+                    <strong>{yuan(item.amount)}</strong> · {share(item.amount, subCatTotal)}%（{item.count} 笔）
+                  </span>
+                </div>
+              ))}
             </div>
-          );
-        })}
-      </article>
+          )}
+        </article>
+      )}
+
+      {granularity === 'year' && topMerchants.length > 0 && (
+        <article className="card" style={{ marginBottom: 14 }}>
+          <h2>年度消费 Top 5 商户</h2>
+          {topMerchants.map((item, idx) => (
+            <div className="macro-label" key={item.merchant} style={{ padding: '8px 0', borderTop: idx === 0 ? 0 : '1px solid var(--border-subtle)' }}>
+              <span>{idx + 1}. {item.merchant} <small className="muted">({item.count} 笔)</small></span>
+              <strong>{yuan(item.amount)}</strong>
+            </div>
+          ))}
+        </article>
+      )}
+
+      {granularity === 'month' && (
+        <article className="card" style={{ marginBottom: 14 }}>
+          <h2>分模块预算</h2>
+          {SPEND_TAGS.map((item) => {
+            const spent = byTag[item];
+            const budget = store.budgets[item];
+            return (
+              <div className="macro" key={item}>
+                <div className="macro-label"><span>{item}</span><span>{yuan(spent)} / {budget > 0 ? yuan(budget) : '未设'}</span></div>
+                <Progress value={spent} max={budget || spent || 1} />
+              </div>
+            );
+          })}
+        </article>
+      )}
+
       <article className="card" style={{ marginBottom: 14 }}>
         <div className="page-head">
-          <h2>流水</h2>
+          <h2>流水（{range.label}）</h2>
         </div>
         <div className="pills">
-          <button type="button" className={tag === '全部' ? 'pill active' : 'pill'} onClick={() => selectFilter('tag', '全部')}>全部</button>
+          <button type="button" className={tag === '全部' ? 'pill active' : 'pill'} onClick={() => updateSearch({ tag: '全部' })}>全部</button>
           {SPEND_TAGS.map((item) => (
-            <button type="button" key={item} data-testid={`filter-${item}`} className={tag === item ? 'pill active' : 'pill'} onClick={() => selectFilter('tag', item)}>{item}</button>
+            <button type="button" key={item} data-testid={`filter-${item}`} className={tag === item ? 'pill active' : 'pill'} onClick={() => updateSearch({ tag: item })}>{item}</button>
           ))}
         </div>
-        <ExpenseLedger key={ledgerParams.toString()} query={ledgerParams.toString()} month={period} tag={tag} onAdd={() => setAdding(true)} />
+        <ExpenseLedger key={ledgerParams.toString()} query={ledgerParams.toString()} from={range.start} to={range.end} tag={tag} onAdd={() => setAdding(true)} />
       </article>
+
       <article className="card">
         <h2>省钱建议</h2>
         {tips.map((tip) => {
@@ -182,7 +391,17 @@ export function SpendingPage() {
           );
         })}
       </article>
-      {adding ? <ExpenseModal onClose={() => setAdding(false)} onSaved={(month) => { selectFilter('month', month); setAdding(false); }} /> : null}
+
+      {adding ? (
+        <ExpenseModal
+          defaultTag={tag === '全部' ? '食' : tag}
+          onClose={() => setAdding(false)}
+          onSaved={(savedDate) => {
+            updateSearch({ date: savedDate, ...(granularity === 'month' ? { month: savedDate.slice(0, 7) } : {}) });
+            setAdding(false);
+          }}
+        />
+      ) : null}
       {billRows ? (
         <ImportModal
           rows={billRows}
@@ -202,7 +421,7 @@ export function SpendingPage() {
 const LEDGER_PAGE_SIZE = 30;
 type LedgerPage = { rows: Expense[]; nextCursor: string | null; total: number };
 
-function ExpenseLedger({ query, month, tag, onAdd }: { query: string; month: string; tag: SpendTag | '全部'; onAdd: () => void }) {
+function ExpenseLedger({ query, from, to, tag, onAdd }: { query: string; from: string; to: string; tag: SpendTag | '全部'; onAdd: () => void }) {
   const { expenses, online, removeExpense } = useStore();
   const requests = useRef<AbortController | null>(null);
   const [result, setResult] = useState<{ version: Expense[]; page: LedgerPage } | null>(null);
@@ -210,7 +429,8 @@ function ExpenseLedger({ query, month, tag, onAdd }: { query: string; month: str
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const page = online && result?.version === expenses ? result.page : null;
-  const local = monthExpenses(expenses, tag === '全部' ? undefined : tag, month)
+  const local = expenses
+    .filter((row) => row.date >= from && row.date <= to && (tag === '全部' || row.tag === tag))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
   const rows = page?.rows ?? local.slice(0, visible);
 
@@ -218,8 +438,8 @@ function ExpenseLedger({ query, month, tag, onAdd }: { query: string; month: str
     if (!online) return;
     const controller = new AbortController();
     requests.current = controller;
-    void api<LedgerPage>(`/api/expenses?${query}`, { signal: controller.signal }).then((page) => {
-      if (!controller.signal.aborted) { setResult({ version: expenses, page }); setError(''); }
+    void api<LedgerPage>(`/api/expenses?${query}`, { signal: controller.signal }).then((nextPage) => {
+      if (!controller.signal.aborted) { setResult({ version: expenses, page: nextPage }); setError(''); }
     }).catch(() => undefined).finally(() => {
       if (!controller.signal.aborted) setPending(false);
     });
@@ -242,19 +462,37 @@ function ExpenseLedger({ query, month, tag, onAdd }: { query: string; month: str
     }
   }
 
-  if (!rows.length) return <Empty title={tag === '全部' ? '还没有流水' : `「${tag}」下面还没有流水`} desc="记一笔就能出现在这里。" action={<button type="button" className="btn" onClick={onAdd}>记一笔</button>} />;
-  return <>
-    {rows.map((item) => (
-      <div className="txn" key={item.id}>
-        <span className={`tag tag-${item.tag}`}>{item.tag}</span>
-        <div><strong>{item.merchant}</strong><p className="muted">{item.date.slice(5)} · {item.note}</p></div>
-        <strong>{yuan(item.amount)}</strong>
-        <button type="button" className="btn-text small" onClick={() => removeExpense(item.id)}>删除</button>
-      </div>
-    ))}
-    {error && <p role="status">{error}</p>}
-    {(page ? page.nextCursor : local.length > visible) && <button type="button" className="btn-ghost small" disabled={pending && !!page} onClick={() => void more()}>加载更多流水</button>}
-  </>;
+  if (!rows.length) {
+    return (
+      <Empty
+        title={tag === '全部' ? '该周期还没有流水' : `「${tag}」在该周期还没有流水`}
+        desc="记一笔就能出现在这里。"
+        action={<button type="button" className="btn" onClick={onAdd}>记一笔</button>}
+      />
+    );
+  }
+  return (
+    <>
+      {rows.map((item) => (
+        <div className="txn" key={item.id}>
+          <span className={`tag tag-${item.tag}`}>{item.tag}</span>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong>{item.merchant}</strong>
+              {item.subCategory ? <span className="chip">{item.subCategory}</span> : null}
+            </div>
+            <p className="muted">{item.date.slice(5)} · {item.note}</p>
+          </div>
+          <strong>{yuan(item.amount)}</strong>
+          <button type="button" className="btn-text small" onClick={() => removeExpense(item.id)}>删除</button>
+        </div>
+      ))}
+      {error && <p role="status">{error}</p>}
+      {(page ? page.nextCursor : local.length > visible) && (
+        <button type="button" className="btn-ghost small" disabled={pending && !!page} onClick={() => void more()}>加载更多流水</button>
+      )}
+    </>
+  );
 }
 
 function readBill(file: File, kind: 'data' | 'text') {
@@ -288,6 +526,7 @@ function ImportModal({
   const store = useStore();
   const [receipt, setReceipt] = useState<BillImportReceipt | null>(null);
   const ready = rows.length > 0 && rows.every((row) => row.status === 'duplicate' || (row.tag && row.date && (row.status !== 'review' || row.decision)));
+
   if (receipt) return (
     <Modal title="导入回执" onClose={onClose}>
       <p role="status">新增 {receipt.imported} 笔，合计 {yuan(receipt.amount)}</p>
@@ -334,10 +573,10 @@ function ImportModal({
           data-testid="confirm-import"
           disabled={!ready || reading || store.saving}
           onClick={async () => {
-             const result = await store.importExpenses(rows);
-             if (result && 'reviewRows' in result) onChange(result.reviewRows);
-             else setReceipt(result);
-           }}
+            const result = await store.importExpenses(rows);
+            if (result && 'reviewRows' in result) onChange(result.reviewRows);
+            else setReceipt(result);
+          }}
         >确认导入</button>
       </div>
     </Modal>
@@ -356,15 +595,22 @@ function donut(parts: { color: string; value: number }[]) {
   return `conic-gradient(${stops.join(',')})`;
 }
 
-function ExpenseModal({ onClose, onSaved }: { onClose: () => void; onSaved: (month: string) => void }) {
+function ExpenseModal({ defaultTag, onClose, onSaved }: { defaultTag: SpendTag; onClose: () => void; onSaved: (date: string) => void }) {
   const store = useStore();
-  const [draft, setDraft] = useState({ tag: '食' as SpendTag, amount: '', date: localDate(), merchant: '', note: '' });
+  const [draft, setDraft] = useState({ tag: defaultTag, subCategory: '', amount: '', date: localDate(), merchant: '', note: '' });
 
   async function save() {
     const amount = Number(draft.amount);
     if (!draft.merchant.trim() || !Number.isFinite(amount) || amount <= 0) return;
-    const saved = await store.addExpense({ tag: draft.tag, amount, date: draft.date, merchant: draft.merchant.trim(), note: draft.note.trim() || '手动记账' });
-    if (saved) onSaved(draft.date.slice(0, 7));
+    const saved = await store.addExpense({
+      tag: draft.tag,
+      ...(draft.tag === '食' && draft.subCategory ? { subCategory: draft.subCategory } : {}),
+      amount,
+      date: draft.date,
+      merchant: draft.merchant.trim(),
+      note: draft.note.trim() || '手动记账',
+    });
+    if (saved) onSaved(draft.date);
   }
 
   return (
@@ -372,10 +618,18 @@ function ExpenseModal({ onClose, onSaved }: { onClose: () => void; onSaved: (mon
       <form onSubmit={(event) => { event.preventDefault(); void save(); }} style={{ marginTop: 12 }}>
         <div className="form-grid">
           <Field label="模块">
-            <select value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value as SpendTag })}>
+            <select value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value as SpendTag, subCategory: '' })}>
               {SPEND_TAGS.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
           </Field>
+          {draft.tag === '食' && (
+            <Field label="餐饮子分类（可选）">
+              <select value={draft.subCategory} onChange={(event) => setDraft({ ...draft, subCategory: event.target.value })}>
+                <option value="">不细分</option>
+                {FOOD_SUBCATEGORIES.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="金额"><input autoFocus required type="number" min="0.01" step="0.01" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></Field>
           <Field label="日期"><input required type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></Field>
           <Field label="商户"><input required value={draft.merchant} onChange={(event) => setDraft({ ...draft, merchant: event.target.value })} /></Field>

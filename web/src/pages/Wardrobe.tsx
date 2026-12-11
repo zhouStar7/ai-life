@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { TAOBAO_IMPORT_HASH, type TaobaoProduct } from '../../../shared/taobaoImport';
 import { Icon } from '../components/Icon';
+import { WardrobeCalendar } from '../components/WardrobeCalendar';
 import { BatchModal, ItemModal, OrderModal } from '../components/WardrobeEntry';
 import { Empty, Progress } from '../components/ui';
 import { colorHex, monthExpenses, reportMonth, sumAmount, yuan } from '../format';
@@ -15,7 +16,12 @@ import { readClothingPhotos } from '../wardrobePhotos';
 import './wardrobe.css';
 
 const filters = ['全部', ...CATEGORIES] as const;
+const sortOptions = [
+  { value: 'new', label: '添加时间' },
+  { value: 'wears', label: '穿着频次' },
+] as const;
 type Filter = '全部' | WardrobeCategory;
+type SortKey = (typeof sortOptions)[number]['value'];
 type Editor = { itemId: string } | { draft: ClothingDraft | 'new' };
 
 function ClothingImage({ item }: { item: WardrobeItem }) {
@@ -51,22 +57,23 @@ function WardrobeCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void
   );
 }
 
-function WardrobeSidebar({ onOpenItem }: { onOpenItem: (id: string) => void }) {
+function WardrobeSidebar({
+  onOpenItem,
+  suggestedItems,
+  alreadySaved,
+  onSaveSuggestion,
+}: {
+  onOpenItem: (id: string) => void;
+  suggestedItems: WardrobeItem[];
+  alreadySaved: boolean;
+  onSaveSuggestion: () => void;
+}) {
   const store = useStore();
   const today = useLocalDate();
   const month = reportMonth(today);
   const amount = sumAmount(monthExpenses(store.expenses, '衣', month));
   const budget = store.budgets.衣;
-  const { suggestion, outfits } = store;
-  const itemsById = new Map(store.items.map((item) => [item.id, item]));
-  const suggestedItems = suggestion.itemIds.flatMap((id) => {
-    const item = itemsById.get(id);
-    return item ? [item] : [];
-  });
-  const alreadySaved = suggestedItems.length > 0 && outfits.some(({ itemIds }) =>
-    itemIds.length === suggestedItems.length && suggestedItems.every(({ id }) => itemIds.includes(id)),
-  );
-  const orderedOutfits = [...outfits].sort((a, b) => Number(b.favorite) - Number(a.favorite));
+  const { suggestion } = store;
 
   return (
     <aside className="wardrobe-aside" aria-label="穿搭与衣类支出">
@@ -98,7 +105,7 @@ function WardrobeSidebar({ onOpenItem }: { onOpenItem: (id: string) => void }) {
                 <Icon name="check" />{store.outfitAdopted ? '已采纳' : '采纳穿搭'}
               </button>
               <button type="button" className="btn-ghost" disabled={store.saving} onClick={store.refreshSuggestion}><Icon name="refresh" />换一换</button>
-              <button type="button" className="btn-text wardrobe-save-look" disabled={store.saving || alreadySaved} onClick={store.saveSuggestion}>
+              <button type="button" className="btn-text wardrobe-save-look" disabled={store.saving || alreadySaved} onClick={onSaveSuggestion}>
                 {alreadySaved ? '已保存到穿搭集' : '保存到穿搭集'}
               </button>
             </div>
@@ -119,44 +126,15 @@ function WardrobeSidebar({ onOpenItem }: { onOpenItem: (id: string) => void }) {
           </>
         ) : <p className="wardrobe-meta">衣类预算未设置</p>}
       </section>
-
-      <section className="card wardrobe-panel" aria-labelledby="wardrobe-saved">
-        <header className="wardrobe-panel-head">
-          <h2 id="wardrobe-saved">穿搭集</h2>
-          {outfits.length > 0 && <span className="wardrobe-meta">{outfits.length} 套</span>}
-        </header>
-        {orderedOutfits.length ? (
-          <ul className="wardrobe-saved-list">
-            {orderedOutfits.map((outfit) => {
-              const names = outfit.itemIds.flatMap((id) => {
-                const item = itemsById.get(id);
-                return item ? [item.name] : [];
-              });
-              const missing = outfit.itemIds.length - names.length;
-              return (
-                <li key={outfit.id} className="wardrobe-saved-row">
-                  <div>
-                    <strong>{outfit.name}</strong>
-                    {store.activeOutfitId === outfit.id && <span className="wardrobe-source">最近套用</span>}
-                    <p className="wardrobe-meta">{names.join(' · ') || '没有可套用的单品'}</p>
-                    {missing > 0 && <p className="wardrobe-meta">{missing} 件单品已移除</p>}
-                  </div>
-                  <button type="button" className="wardrobe-icon-button wardrobe-favorite" aria-label={`收藏 ${outfit.name}`} aria-pressed={outfit.favorite} disabled={store.saving} onClick={() => store.toggleFavorite(outfit.id)}><Icon name="star" /></button>
-                  <button type="button" className="btn-ghost small" aria-label={`套用 ${outfit.name}`} disabled={store.saving || names.length === 0} onClick={() => store.applyOutfit(outfit.id)}>套用</button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : <p className="wardrobe-panel-empty">把喜欢的今日穿搭保存到这里，下次可以直接套用。</p>}
-      </section>
     </aside>
   );
 }
 
 export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null }) {
   const store = useStore();
+  const today = useLocalDate();
   const [category, setCategory] = useState<Filter>('全部');
-  const [sort, setSort] = useState<'new' | 'wears'>('new');
+  const [sort, setSort] = useState<SortKey>('new');
   const [query, setQuery] = useState('');
   const [editor, setEditor] = useState<Editor | null>(null);
   const [batch, setBatch] = useState<{ rows: ImportDraft[]; note?: string } | null>(null);
@@ -164,9 +142,32 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   const [bookmarkError, setBookmarkError] = useState('');
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [selectedOutfitDate, setSelectedOutfitDate] = useState(today);
+  const [calendarResetKey, setCalendarResetKey] = useState(0);
   const photoRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const activeItem = editor && 'itemId' in editor ? store.items.find(({ id }) => id === editor.itemId) : undefined;
+
+  const suggestedItems = useMemo(() => {
+    const byId = new Map(store.items.map((item) => [item.id, item]));
+    return store.suggestion.itemIds.flatMap((id) => {
+      const item = byId.get(id);
+      return item ? [item] : [];
+    });
+  }, [store.items, store.suggestion.itemIds]);
+
+  const alreadySavedToday = suggestedItems.length > 0 && store.outfits.some(({ date, itemIds }) =>
+    date === today
+    && itemIds.length === suggestedItems.length
+    && suggestedItems.every(({ id }) => itemIds.includes(id)),
+  );
+
+  async function handleSaveSuggestion() {
+    if (await store.saveSuggestion(today)) {
+      setSelectedOutfitDate(today);
+      setCalendarResetKey((count) => count + 1);
+    }
+  }
 
   useEffect(() => {
     function receiveBookmark() {
@@ -246,7 +247,15 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
         <header className="page-head wardrobe-head">
           <div>
             <h1>我的衣橱</h1>
-            {store.source !== 'loading' && <p className="wardrobe-meta">{store.items.length} 件单品 · {store.outfits.length} 套穿搭</p>}
+            {store.source !== 'loading' && (
+              <p className="wardrobe-meta wardrobe-head-meta">
+                <span>{store.items.length} 件单品</span>
+                <span aria-hidden="true">·</span>
+                <a className="wardrobe-cal-jump" href="#wardrobe-saved">
+                  <Icon name="calendar" />{store.outfits.length} 套穿搭日历
+                </a>
+              </p>
+            )}
           </div>
           <div className="row-actions wardrobe-intake">
             {photoButton('photo-item')}
@@ -270,13 +279,21 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
                   <button type="button" key={filter} aria-pressed={category === filter} onClick={() => setCategory(filter)}>{filter}</button>
                 ))}
               </div>
-              <label className="wardrobe-sort">
-                <span>排序</span>
-                <select className="select" value={sort} onChange={(event) => setSort(event.target.value as 'new' | 'wears')}>
-                  <option value="new">添加时间</option>
-                  <option value="wears">穿着频次</option>
-                </select>
-              </label>
+              <div className="wardrobe-sort">
+                <span className="wardrobe-sort-label" id="wardrobe-sort-label">排序</span>
+                <div className="wardrobe-facets wardrobe-sort-tabs" role="group" aria-labelledby="wardrobe-sort-label">
+                  {sortOptions.map((option) => (
+                    <button
+                      type="button"
+                      key={option.value}
+                      aria-pressed={sort === option.value}
+                      onClick={() => setSort(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <div className="wardrobe-sr" role="status">{store.source !== 'loading' && `显示 ${visible.length} 件单品`}</div>
             {store.source === 'loading' ? <p className="wardrobe-panel-empty">正在读取衣橱…</p> : store.items.length === 0 ? (
@@ -295,8 +312,22 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
               </div>
             )}
           </section>
-          <WardrobeSidebar onOpenItem={(itemId) => setEditor({ itemId })} />
+          <WardrobeSidebar
+            onOpenItem={(itemId) => setEditor({ itemId })}
+            suggestedItems={suggestedItems}
+            alreadySaved={alreadySavedToday}
+            onSaveSuggestion={() => { void handleSaveSuggestion(); }}
+          />
         </div>
+
+        <WardrobeCalendar
+          key={calendarResetKey}
+          onOpenItem={(itemId) => setEditor({ itemId })}
+          alreadySavedToday={alreadySavedToday}
+          suggestedCount={suggestedItems.length}
+          selectedDate={selectedOutfitDate}
+          onSelectDate={setSelectedOutfitDate}
+        />
       </div>
       {activeItem && <ItemModal key={activeItem.id} initial={activeItem} onClose={() => setEditor(null)} onRemove={() => { setEditor(null); focusSearch(); }} />}
       {editor && 'draft' in editor && <ItemModal initial={editor.draft} onClose={() => setEditor(null)} onAdded={showNewItems} />}

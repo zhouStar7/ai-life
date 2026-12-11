@@ -16,6 +16,34 @@ export type SceneName = (typeof SCENES)[number];
 export type AlertLevel = '高' | '中' | '低';
 import type { TripDates, TripStatus } from '../../shared/trips';
 export type { TripStatus } from '../../shared/trips';
+import type {
+  MealAccuracy,
+  MealFoodItem,
+  MealPlanStatus,
+  MealSource,
+  PantryCategory,
+  PantryStockStatus,
+  PantryStorage,
+  PantryTrackingMode,
+  RecipeIngredient,
+  RecipeSourcePlatform,
+  ShoppingItemStatus,
+} from '../../shared/diet';
+export type {
+  FoodSubCategory,
+  MealAccuracy,
+  MealFoodItem,
+  MealPlanStatus,
+  MealSource,
+  PantryCategory,
+  PantryExpiryStatus,
+  PantryStockStatus,
+  PantryStorage,
+  PantryTrackingMode,
+  RecipeIngredient,
+  RecipeSourcePlatform,
+  ShoppingItemStatus,
+} from '../../shared/diet';
 
 export interface WardrobeItem {
   id: string;
@@ -35,6 +63,9 @@ export interface Outfit {
   name: string;
   itemIds: string[];
   favorite: boolean;
+  date: string;
+  photo?: string;
+  note?: string;
 }
 
 export interface OutfitSuggestion {
@@ -54,6 +85,55 @@ export interface Meal {
   protein: number;
   carb: number;
   fat: number;
+  photo?: string;
+  items?: MealFoodItem[];
+  accuracy?: MealAccuracy;
+  source?: MealSource;
+  recipeId?: string;
+  servings?: number;
+  note?: string;
+}
+
+export interface PhotoMealDraft {
+  name: string;
+  slot: MealSlot;
+  time: string;
+  items: MealFoodItem[];
+  kcal: number;
+  protein: number;
+  carb: number;
+  fat: number;
+  confidence: 'high' | 'medium' | 'low';
+  note: string;
+  accuracy: MealAccuracy;
+  source: MealSource;
+}
+
+export type PhotoMealResult =
+  | { status: 'ok'; draft: PhotoMealDraft }
+  | { status: 'unavailable' | 'unreadable' | 'failed'; message: string };
+
+export interface RecipeImportDraft {
+  name: string;
+  slot: MealSlot;
+  tags: string[];
+  servings: number;
+  prepMinutes: number;
+  kcal: number;
+  protein: number;
+  carb: number;
+  fat: number;
+  ingredients: RecipeIngredient[];
+  steps: string[];
+  sourceUrl: string;
+  sourcePlatform: RecipeSourcePlatform;
+  notes: string;
+}
+
+export interface RecipeImportPreview {
+  fetchStatus: 'ok' | 'partial' | 'blocked' | 'manual';
+  message: string;
+  draft: RecipeImportDraft;
 }
 
 export interface Recipe {
@@ -65,6 +145,61 @@ export interface Recipe {
   protein: number;
   carb: number;
   fat: number;
+  servings?: number;
+  prepMinutes?: number;
+  ingredients?: RecipeIngredient[];
+  steps?: string[];
+  sourceUrl?: string;
+  sourcePlatform?: RecipeSourcePlatform;
+  cover?: string;
+  notes?: string;
+}
+
+export interface MealPlan {
+  id: string;
+  date: string;
+  slot: MealSlot;
+  recipeId: string;
+  title: string;
+  plannedServings: number;
+  status: MealPlanStatus;
+  mealId: string;
+  note: string;
+  createdAt?: string;
+}
+
+export interface PantryItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+  category: PantryCategory;
+  storage: PantryStorage;
+  trackingMode: PantryTrackingMode;
+  quantity: number | null;
+  unit: string;
+  stockStatus: PantryStockStatus;
+  purchasedAt: string;
+  expiresAt: string | null;
+  remindDaysBefore: number;
+  note: string;
+  updatedAt?: string;
+}
+
+export interface ShoppingItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+  category: PantryCategory;
+  quantity: number | null;
+  unit: string;
+  rawAmount: string;
+  status: ShoppingItemStatus;
+  pantrySummary: string;
+  sourcePlanIds: string[];
+  dateRange: string;
+  checked: boolean;
+  pantrySynced: boolean;
+  createdAt?: string;
 }
 
 export interface NutritionTarget {
@@ -73,6 +208,22 @@ export interface NutritionTarget {
   carb: number;
   fat: number;
 }
+
+import type { HomeAreaView, HomeEntityView } from '../../shared/home';
+export type {
+  CommandOutcome,
+  EntityCapabilities,
+  HomeAreaView,
+  HomeCategoryTab,
+  HomeControlLogView,
+  HomeEntityPreferenceView,
+  HomeEntityView,
+  PreferenceSafety,
+  PreferenceVisibility,
+  RoomEnvironmentSummary,
+  SafetyLevel,
+} from '../../shared/home';
+export { HOME_CATEGORY_TABS } from '../../shared/home';
 
 export interface SceneOption {
   id: string;
@@ -83,8 +234,14 @@ export interface HomeLink {
   configured: boolean;
   baseUrl: string;
   connected: boolean;
+  realtimeConnected?: boolean;
+  syncedAt?: string;
+  lastError?: string;
   sceneCatalog: SceneOption[];
+  scriptCatalog?: SceneOption[];
   sceneBindings: Partial<Record<SceneName, string>>;
+  areas?: HomeAreaView[];
+  entities?: HomeEntityView[];
 }
 
 export interface ItineraryDraft extends TripDates {
@@ -167,6 +324,7 @@ export interface Trip extends TripDates {
 export interface Expense {
   id: string;
   tag: SpendTag;
+  subCategory?: string;
   amount: number;
   date: string;
   merchant: string;

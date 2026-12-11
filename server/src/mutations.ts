@@ -7,9 +7,10 @@ import { readSnapshot } from './snapshot.js';
 
 const noWrite = new Set([
   '/api/agent/arrange', '/api/bills/preview', '/api/model/check', '/api/meals/estimate',
-  '/api/trips/parse', '/api/wardrobe/drafts', '/api/wardrobe/recognize',
+  '/api/meals/recognize-photo', '/api/recipes/import/preview', '/api/trips/parse',
+  '/api/wardrobe/drafts', '/api/wardrobe/recognize',
 ]);
-const external = /^\/api\/(?:home\/sync$|scenes\/[^/]+$|devices\/[^/]+\/toggle$|weather\/refresh$)/;
+const external = /^\/api\/(?:home\/sync$|home\/entities\/[^/]+\/control$|home\/batch\/control$|home\/scripts\/[^/]+\/trigger$|home\/automations\/[^/]+\/(?:toggle|trigger)$|scenes\/[^/]+$|devices\/[^/]+\/toggle$|weather\/refresh$)/;
 
 export function mutations(db: PrismaClient): MiddlewareHandler {
   const scoped = contextualDb(db);
@@ -19,7 +20,7 @@ export function mutations(db: PrismaClient): MiddlewareHandler {
     const key = c.req.header('idempotency-key');
     const { method, path, url } = c.req;
     if (!key || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || noWrite.has(path)
-      || path.startsWith('/api/auth/') || path.startsWith('/api/shortcuts/') || path === '/api/members'
+      || path.startsWith('/api/auth/') || path.startsWith('/api/shortcuts/') || path.startsWith('/api/voice/') || path === '/api/members'
       || /^\/api\/trips\/[^/]+\/chain$/.test(path)) return next();
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(key)) return c.json({ error: 'invalid_key' }, 400);
 

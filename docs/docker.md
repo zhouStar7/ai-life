@@ -24,15 +24,21 @@ docker compose down
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `AI_LIFE_WEB_PORT` | `1117` | 宿主机回环端口。与本地开发端口冲突时可改为 `12117` 等。 |
+| `AI_LIFE_BIND_HOST` | `127.0.0.1` | 宿主机监听地址。仅本机或反代访问保持默认；若需局域网内的 `home-mate` 音箱或 Home Assistant Webhook 直连语音网关，可设为 `0.0.0.0`（务必先在应用内创建管理员账号并启用 Voice API Key）。 |
+| `AI_LIFE_WEB_PORT` | `1117` | 宿主机发布端口。与本地开发端口冲突时可改为 `12117` 等。 |
 | `AI_LIFE_TZ` | `Asia/Shanghai` | 工作台服务时区。 |
 | `AI_LIFE_SHORTCUT_TOKEN` | 空 | 开启 [iOS 快捷指令记餐](ios-meal-shortcut.md) 的令牌。 |
 | `AI_LIFE_LEGACY_PASSWORD` | 空 | 迁移仍在使用公开默认密码的旧管理员账号时设置的新密码。迁移后可移除变量并重建容器。 |
 | `WEATHER_URL` | 空 | 可选的自定义天气来源。 |
 
-默认端口只发布到宿主机的 `127.0.0.1`。手机或其他机器可通过宿主机上的受控 HTTPS 反向代理访问。代理将网页和 `/api` 转发到同一个端口，保留原始 `Host` 并设置 `X-Forwarded-Proto: https`。从外部提供访问前先在本机创建管理员账号。手机端步骤见[安装与离线打包清单](mobile-pwa.md)。
+默认端口只发布到宿主机的 `127.0.0.1`。手机或其他机器可通过宿主机上的受控 HTTPS 反向代理访问。代理将网页和 `/api` 转发到同一个端口，保留原始 `Host` 并设置 `X-Forwarded-Proto: https`；为保证家居实时推送（`GET /api/home/events` SSE）生效，反向代理需关闭响应缓冲（例如 Nginx 设置 `proxy_buffering off;`）。从外部提供访问前先在本机创建管理员账号。手机端步骤见[安装与离线打包清单](mobile-pwa.md)。
 
-容器内的 `127.0.0.1` 指向容器本身。接入运行在宿主机的 Ollama 时，在工作台的模型设置填写 `http://host.docker.internal:11434/v1`。Linux 上宿主服务需监听容器可访问的地址。如果 Home Assistant 或模型服务也在容器中，可使用双方所在 Docker 网络中的服务名。
+容器内的 `127.0.0.1` 指向容器本身。接入运行在宿主机的 Ollama 时，在工作台的模型设置填写 `http://host.docker.internal:11434/v1`；接入同一局域网的 Home Assistant 时，填写局域网地址（如 `http://192.168.x.x:8123`，服务端会自动建立 WebSocket 实时订阅与 SSE 推送）。如果 Home Assistant 或模型服务也在容器中，可使用双方所在 Docker 网络中的服务名。
+
+### 3D 户型数据与语音网关（home-mate / 小米音箱）
+
+- **3D 户型与底图持久化**：2D/3D 户型方案（`HomeLayout`）、上传的 PNG/JPG/WebP 户型底图（`HomeFloorplanImage`）、家居实体偏好与语音别名均保存在 `data` 命名卷的 SQLite 数据库中，随下方标准备份脚本一并备份恢复，无需额外挂载目录。
+- **接入 `yes999zc/home-mate` 或小爱桥**：在设置页「语音助手与小米音箱接入」生成 Voice API Key 后，将 `home-mate` 的 LLM / Master Brain 地址设为 `http://<宿主机局域网IP>:1117/api/voice/v1`（模型 `ai-life-butler`），或将小爱桥 / HA Automation Webhook 指向 `/api/voice/ingress`。
 
 ## 备份与恢复
 

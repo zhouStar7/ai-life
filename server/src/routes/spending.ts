@@ -2,7 +2,15 @@ import type { PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { isTag, parseCsv, recognizeBill, type BillDraft } from '../adapters/bills.js';
 import { prepareBills } from '../billImport.js';
-import { defaultSpendingMonth, isMonth, spendingSummary } from '../../../shared/spending.js';
+import {
+  defaultSpendingMonth,
+  isMonth,
+  settlementFetchWindow,
+  spendingSettlement,
+  spendingSummary,
+  type SettlementGranularity,
+  type SpendTagKey,
+} from '../../../shared/spending.js';
 import { isLocalDate, localDate } from '../localDate.js';
 import { centsToYuan, expenseToYuan, yuanToCents } from '../money.js';
 import { uid } from '../ids.js';
@@ -64,11 +72,24 @@ export function registerSpending(app: Hono, db: PrismaClient) {
   app.get('/api/expenses', async (c) => {
     const tag = c.req.query('tag');
     const month = c.req.query('month');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    const subCategory = c.req.query('subCategory')?.trim();
     const tripId = c.req.query('tripId');
     if (month !== undefined && !isMonth(month)) return c.json({ error: 'invalid_month' }, 400);
-    const where = { tag: isTag(tag) ? tag : undefined, tripId, date: month ? { startsWith: `${month}-` } : undefined };
+    if (from !== undefined && !isLocalDate(from)) return c.json({ error: 'invalid_date' }, 400);
+    if (to !== undefined && !isLocalDate(to)) return c.json({ error: 'invalid_date' }, 400);
+    const dateFilter = from || to
+      ? { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) }
+      : (month ? { startsWith: `${month}-` } : undefined);
+    const where = {
+      tag: isTag(tag) ? tag : undefined,
+      subCategory: subCategory || undefined,
+      tripId,
+      date: dateFilter,
+    };
     const orderBy = [{ date: 'desc' as const }, { id: 'desc' as const }];
-    const select = { id: true, tag: true, amountCents: true, date: true, merchant: true, note: true, tripId: true } as const;
+    const select = { id: true, tag: true, subCategory: true, amountCents: true, date: true, merchant: true, note: true, tripId: true } as const;
     const rawLimit = c.req.query('limit');
     if (rawLimit === undefined) {
       return c.json((await db.expense.findMany({ where, orderBy, select })).map(expenseToYuan));
@@ -109,10 +130,12 @@ export function registerSpending(app: Hono, db: PrismaClient) {
     if (!isTag(body.tag) || !amountCents || !isLocalDate(date) || typeof body.merchant !== 'string' || !body.merchant.trim()) {
       return c.json({ error: 'invalid' }, 400);
     }
+    const subCategory = typeof body.subCategory === 'string' ? body.subCategory.trim().slice(0, 20) : '';
     await db.expense.create({
       data: {
         id: uid('e'),
         tag: body.tag,
+        subCategory,
         amountCents,
         date,
         merchant: String(body.merchant).trim(),
@@ -131,6 +154,28 @@ export function registerSpending(app: Hono, db: PrismaClient) {
     const month = c.req.query('month');
     if (month !== undefined && !isMonth(month)) return c.json({ error: 'invalid_month' }, 400);
     return c.json((await readSnapshot(db, month)).spending);
+  });
+
+  app.get('/api/spending/settlement', async (c) => {
+    const rawGranularity = c.req.query('granularity') ?? 'month';
+    if (rawGranularity !== 'week' && rawGranularity !== 'month' && rawGranularity !== 'year') {
+      return c.json({ error: 'invalid_granularity' }, 400);
+    }
+    const granularity: SettlementGranularity = rawGranularity;
+    const rawDate = c.req.query('date');
+    const anchorDate = rawDate ?? localDate();
+    if (!isLocalDate(anchorDate)) return c.json({ error: 'invalid_date' }, 400);
+    const rawTag = c.req.query('tag');
+    if (rawTag !== undefined && rawTag !== '' && !isTag(rawTag)) {
+      return c.json({ error: 'invalid_tag' }, 400);
+    }
+    const tag: SpendTagKey | null = rawTag && isTag(rawTag) ? rawTag : null;
+    const window = settlementFetchWindow(granularity, anchorDate);
+    const rows = await db.expense.findMany({
+      where: { date: { gte: window.from, lte: window.to } },
+      select: { date: true, tag: true, subCategory: true, merchant: true, amountCents: true },
+    });
+    return c.json(spendingSettlement(rows, { granularity, anchorDate, tag }, (row) => row.amountCents));
   });
 
   app.get('/api/budgets', async (c) => c.json((await readSnapshot(db)).budgets));

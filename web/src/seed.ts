@@ -1,3 +1,4 @@
+import { localDate } from './localDate';
 import type {
   Budgets,
   Device,
@@ -13,6 +14,12 @@ import type {
   WardrobeItem,
 } from './types';
 
+function shiftSeedDate(days: number) {
+  const date = new Date(`${localDate()}T12:00:00`);
+  date.setDate(date.getDate() + days);
+  return localDate(date);
+}
+
 export const SEED_ITEMS: WardrobeItem[] = [
   { id: 'w1', name: '白色牛津衬衫', category: '上衣', season: '春夏', color: '白色', occasion: '通勤', wears: 12, createdAt: '2026-08-02' },
   { id: 'w2', name: '深蓝直筒牛仔裤', category: '裤装', season: '四季', color: '深蓝', occasion: '日常', wears: 28, createdAt: '2026-03-11' },
@@ -23,9 +30,9 @@ export const SEED_ITEMS: WardrobeItem[] = [
 ];
 
 export const SEED_OUTFITS: Outfit[] = [
-  { id: 'o1', name: '通勤简约', itemIds: ['w1', 'w2', 'w5'], favorite: true },
-  { id: 'o2', name: '周末走动', itemIds: ['w1', 'w2', 'w4'], favorite: false },
-  { id: 'o3', name: '春秋外出', itemIds: ['w3', 'w1', 'w2'], favorite: false },
+  { id: 'o1', name: '通勤简约', itemIds: ['w1', 'w2', 'w5'], favorite: true, date: shiftSeedDate(-4), note: '22°C 多云 · 通勤清爽搭配' },
+  { id: 'o2', name: '周末走动', itemIds: ['w1', 'w2', 'w4'], favorite: false, date: shiftSeedDate(-2), note: '周末外出 · 轻便耐走' },
+  { id: 'o3', name: '春秋外出', itemIds: ['w3', 'w1', 'w2'], favorite: false, date: shiftSeedDate(-1), note: '早晚微凉 · 风衣叠穿' },
 ];
 
 export const SUGGESTIONS: OutfitSuggestion[] = [

@@ -10,6 +10,9 @@ export type Action =
   | { type: 'adopt_outfit'; itemIds: string[] }
   | { type: 'add_meal'; id?: string; slot: string; name: string; time: string; kcal: number; protein: number; carb: number; fat: number }
   | { type: 'apply_scene'; name: string }
+  | { type: 'control_home'; entityId: string; action: string; params?: Record<string, unknown>; label?: string }
+  | { type: 'trigger_script'; entityId: string; label?: string }
+  | { type: 'add_shopping_item'; name: string; quantity?: number; unit?: string }
   | { type: 'append_packing'; tripId: string; items: string[] }
   | { type: 'add_expense'; id?: string; tag: string; amount: number; date: string; merchant: string; note: string }
   | { type: 'handle_alert'; id: string };
@@ -45,6 +48,27 @@ export function parseActions(value: unknown): Action[] {
       });
     } else if (row.type === 'apply_scene' && SCENES.includes(row.name as (typeof SCENES)[number])) {
       actions.push({ type: 'apply_scene', name: String(row.name) });
+    } else if (row.type === 'control_home' && typeof row.entityId === 'string' && typeof row.action === 'string' && row.entityId.trim() && row.action.trim()) {
+      actions.push({
+        type: 'control_home',
+        entityId: row.entityId.trim(),
+        action: row.action.trim(),
+        params: row.params && typeof row.params === 'object' && !Array.isArray(row.params) ? (row.params as Record<string, unknown>) : undefined,
+        label: typeof row.label === 'string' ? row.label.trim() : undefined,
+      });
+    } else if (row.type === 'trigger_script' && typeof row.entityId === 'string' && row.entityId.startsWith('script.')) {
+      actions.push({
+        type: 'trigger_script',
+        entityId: row.entityId.trim(),
+        label: typeof row.label === 'string' ? row.label.trim() : undefined,
+      });
+    } else if (row.type === 'add_shopping_item' && typeof row.name === 'string' && row.name.trim()) {
+      actions.push({
+        type: 'add_shopping_item',
+        name: row.name.trim(),
+        quantity: typeof row.quantity === 'number' && Number.isFinite(row.quantity) ? row.quantity : undefined,
+        unit: typeof row.unit === 'string' ? row.unit.trim() : undefined,
+      });
     } else if (row.type === 'append_packing' && typeof row.tripId === 'string' && Array.isArray(row.items)) {
       actions.push({
         type: 'append_packing',

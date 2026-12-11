@@ -1,15 +1,23 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DataMode } from './databaseEnvironment.js';
+import { localDate } from './localDate.js';
 import { ensureMemberData } from './members.js';
 import { inferTripDates } from '../../shared/trips.js';
-import { SEED_ALERTS, SEED_DEVICES, SEED_EXPENSES, SEED_ITEMS, SEED_MEALS, SEED_OUTFITS, SEED_RECIPES, SEED_TRIPS } from './seedData.js';
+import { SEED_ALERTS, SEED_DEVICES, SEED_EXPENSES, SEED_ITEMS, SEED_MEALS, SEED_OUTFITS, SEED_PANTRY, SEED_RECIPES, SEED_TRIPS } from './seedData.js';
+
+function shiftDate(base: string, days: number) {
+  const value = new Date(`${base}T12:00:00`);
+  value.setDate(value.getDate() + days);
+  return localDate(value);
+}
 
 async function isEmpty(db: Prisma.TransactionClient) {
   if (await db.profile.count()) return false;
   const counts = await Promise.all([
     db.sessionState.count(), db.nutritionTarget.count(), db.budget.count(), db.notice.count(),
-    db.wardrobeItem.count(), db.outfit.count(), db.meal.count(), db.recipe.count(), db.device.count(),
-    db.alert.count(), db.trip.count(), db.expense.count(), db.packingTemplate.count(),
+    db.wardrobeItem.count(), db.outfit.count(), db.meal.count(), db.recipe.count(),
+    db.mealPlan.count(), db.pantryItem.count(), db.shoppingItem.count(),
+    db.device.count(), db.alert.count(), db.trip.count(), db.expense.count(), db.packingTemplate.count(),
   ]);
   return counts.every((count) => count === 0);
 }
@@ -32,14 +40,25 @@ export async function seedIfEmpty(db: PrismaClient, mode: DataMode = 'demo') {
 }
 
 async function seedDemoContent(db: Prisma.TransactionClient) {
+  const today = localDate();
   await db.wardrobeItem.createMany({ data: SEED_ITEMS });
   await db.outfit.createMany({
-    data: SEED_OUTFITS.map((outfit) => ({ ...outfit, itemIds: JSON.stringify(outfit.itemIds) })),
+    data: SEED_OUTFITS.map(({ offsetDays, ...outfit }) => ({
+      ...outfit,
+      date: shiftDate(today, offsetDays),
+      itemIds: JSON.stringify(outfit.itemIds),
+    })),
   });
   await db.meal.createMany({ data: SEED_MEALS });
   await db.recipe.createMany({
-    data: SEED_RECIPES.map((recipe) => ({ ...recipe, tags: JSON.stringify(recipe.tags) })),
+    data: SEED_RECIPES.map(({ ingredients, steps, tags, ...recipe }) => ({
+      ...recipe,
+      tags: JSON.stringify(tags),
+      ingredientsJson: JSON.stringify(ingredients ?? []),
+      stepsJson: JSON.stringify(steps ?? []),
+    })),
   });
+  await db.pantryItem.createMany({ data: SEED_PANTRY });
   await db.device.createMany({
     data: SEED_DEVICES.map((device) => ({
       ...device,

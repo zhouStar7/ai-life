@@ -4,6 +4,7 @@ import { SPEND_TAGS, type Budgets } from '../types';
 import { Field } from '../components/ui';
 import { ModelSettings } from '../components/ModelCheck';
 import { PackingCache } from '../components/PackingCache';
+import { VoiceSettings } from '../components/VoiceSettings';
 import { WeatherSettings } from '../components/WeatherSettings';
 import { api, errorDetail } from '../api/client';
 import { useAuth } from '../auth';
@@ -79,6 +80,7 @@ export function SettingsPage() {
           <option value="">选择设备</option>{store.devices.map((d) => <option key={d.id} value={d.id} disabled={d.offline}>{d.name}（{d.id}）{d.offline ? ' · 离线' : ''}</option>)}
         </select></label><button className="btn-ghost" disabled={!store.devices.some((d) => d.id === testDevice && !d.offline) || store.saving} onClick={() => store.toggleDevice(testDevice)}>预览测试动作</button></div>}
       </article>
+      <VoiceSettings />
     </div>
   );
 }

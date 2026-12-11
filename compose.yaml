@@ -4,7 +4,7 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${AI_LIFE_WEB_PORT:-1117}:8787"
+      - "${AI_LIFE_BIND_HOST:-127.0.0.1}:${AI_LIFE_WEB_PORT:-1117}:8787"
     environment:
       TZ: "${AI_LIFE_TZ:-Asia/Shanghai}"
       AI_LIFE_SHORTCUT_TOKEN: "${AI_LIFE_SHORTCUT_TOKEN:-}"

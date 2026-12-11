@@ -8,9 +8,9 @@ export const SEED_ITEMS = [
 ];
 
 export const SEED_OUTFITS = [
-  { id: 'o1', name: '通勤简约', itemIds: ['w1', 'w2', 'w5'], favorite: true },
-  { id: 'o2', name: '周末走动', itemIds: ['w1', 'w2', 'w4'], favorite: false },
-  { id: 'o3', name: '春秋外出', itemIds: ['w3', 'w1', 'w2'], favorite: false },
+  { id: 'o1', name: '通勤简约', itemIds: ['w1', 'w2', 'w5'], favorite: true, offsetDays: -4, note: '22°C 多云 · 通勤清爽搭配' },
+  { id: 'o2', name: '周末走动', itemIds: ['w1', 'w2', 'w4'], favorite: false, offsetDays: -2, note: '周末外出 · 轻便耐走' },
+  { id: 'o3', name: '春秋外出', itemIds: ['w3', 'w1', 'w2'], favorite: false, offsetDays: -1, note: '早晚微凉 · 风衣叠穿' },
 ];
 
 export const SUGGESTIONS = [
@@ -26,10 +26,87 @@ export const SEED_MEALS = [
 ];
 
 export const SEED_RECIPES = [
-  { id: 'r1', name: '鸡胸肉沙拉', tags: ['减脂', '快手'], slot: '晚餐', kcal: 420, protein: 42, carb: 18, fat: 16 },
-  { id: 'r2', name: '番茄牛腩面', tags: ['快手'], slot: '午餐', kcal: 680, protein: 32, carb: 78, fat: 22 },
-  { id: 'r3', name: '燕麦酸奶碗', tags: ['减脂', '早餐'], slot: '早餐', kcal: 360, protein: 18, carb: 52, fat: 12 },
-  { id: 'r4', name: '清炒时蔬', tags: ['自炊', '少油'], slot: '晚餐', kcal: 210, protein: 8, carb: 22, fat: 9 },
+  {
+    id: 'r1',
+    name: '鸡胸肉沙拉',
+    tags: ['减脂', '快手'],
+    slot: '晚餐',
+    kcal: 420,
+    protein: 42,
+    carb: 18,
+    fat: 16,
+    servings: 1,
+    prepMinutes: 15,
+    ingredients: [
+      { name: '鸡胸肉', quantity: 180, unit: 'g', category: '肉禽蛋' },
+      { name: '生菜', quantity: 100, unit: 'g', category: '蔬菜' },
+      { name: '番茄', quantity: 1, unit: '个', category: '蔬菜' },
+      { name: '橄榄油', quantity: null, unit: '', note: '少许', category: '调料粮油' },
+    ],
+    steps: ['鸡胸肉切片加黑胡椒和盐腌制 10 分钟', '平底锅少油煎至两面微焦切块', '生菜洗净铺底，放入番茄和鸡胸肉拌匀'],
+  },
+  {
+    id: 'r2',
+    name: '番茄牛腩面',
+    tags: ['快手'],
+    slot: '午餐',
+    kcal: 680,
+    protein: 32,
+    carb: 78,
+    fat: 22,
+    servings: 2,
+    prepMinutes: 40,
+    ingredients: [
+      { name: '牛腩', quantity: 300, unit: 'g', category: '肉禽蛋' },
+      { name: '番茄', quantity: 2, unit: '个', category: '蔬菜' },
+      { name: '挂面', quantity: 160, unit: 'g', category: '主食' },
+      { name: '生抽', quantity: null, unit: '', note: '2勺', category: '调料粮油' },
+    ],
+    steps: ['牛腩冷水下锅焯水撇去浮沫', '番茄切块炒出沙，加入牛腩、生抽与热水炖煮 30 分钟', '另锅煮熟挂面，浇上番茄牛腩汤即可'],
+  },
+  {
+    id: 'r3',
+    name: '燕麦酸奶碗',
+    tags: ['减脂', '早餐'],
+    slot: '早餐',
+    kcal: 360,
+    protein: 18,
+    carb: 52,
+    fat: 12,
+    servings: 1,
+    prepMinutes: 5,
+    ingredients: [
+      { name: '即食燕麦', quantity: 50, unit: 'g', category: '主食' },
+      { name: '希腊酸奶', quantity: 150, unit: 'g', category: '乳品' },
+      { name: '蓝莓', quantity: 50, unit: 'g', category: '水果' },
+    ],
+    steps: ['碗底铺入希腊酸奶', '撒上即食燕麦和洗净的蓝莓即可享用'],
+  },
+  {
+    id: 'r4',
+    name: '清炒时蔬',
+    tags: ['自炊', '少油'],
+    slot: '晚餐',
+    kcal: 210,
+    protein: 8,
+    carb: 22,
+    fat: 9,
+    servings: 2,
+    prepMinutes: 10,
+    ingredients: [
+      { name: '小白菜', quantity: 300, unit: 'g', category: '蔬菜' },
+      { name: '大蒜', quantity: 3, unit: '瓣', category: '蔬菜' },
+      { name: '盐', quantity: null, unit: '', note: '少许', category: '调料粮油' },
+    ],
+    steps: ['时蔬洗净切段，蒜瓣拍碎', '热锅少油爆香蒜末，大火快炒时蔬至断生加盐出锅'],
+  },
+];
+
+export const SEED_PANTRY = [
+  { id: 'pi1', name: '鸡蛋', normalizedName: '鸡蛋', category: '肉禽蛋', storage: '冷藏', trackingMode: 'quantity', quantity: 8, unit: '个', stockStatus: 'plenty', purchasedAt: '2026-09-18', expiresAt: '2026-10-02', remindDaysBefore: 3, note: '' },
+  { id: 'pi2', name: '生菜', normalizedName: '生菜', category: '蔬菜', storage: '冷藏', trackingMode: 'quantity', quantity: 150, unit: 'g', stockStatus: 'plenty', purchasedAt: '2026-09-20', expiresAt: '2026-09-24', remindDaysBefore: 3, note: '尽快吃完' },
+  { id: 'pi3', name: '生抽', normalizedName: '生抽', category: '调料粮油', storage: '常温', trackingMode: 'status', quantity: null, unit: '', stockStatus: 'plenty', purchasedAt: '2026-08-10', expiresAt: null, remindDaysBefore: 7, note: '' },
+  { id: 'pi4', name: '盐', normalizedName: '盐', category: '调料粮油', storage: '常温', trackingMode: 'status', quantity: null, unit: '', stockStatus: 'plenty', purchasedAt: '2026-07-01', expiresAt: null, remindDaysBefore: 7, note: '' },
 ];
 
 export const SEED_DEVICES = [
@@ -106,25 +183,25 @@ export const SEED_TRIPS = [
 ];
 
 export const SEED_EXPENSES = [
-  { id: 'e1', tag: '行', amount: 1680, date: '2026-09-01', merchant: '航旅纵横', note: '北京机票', tripId: 't-bj' },
-  { id: 'e2', tag: '行', amount: 980, date: '2026-09-01', merchant: '国贸酒店', note: '两晚住宿', tripId: 't-bj' },
-  { id: 'e3', tag: '衣', amount: 399, date: '2026-09-02', merchant: '优衣库', note: '白色牛津衬衫' },
-  { id: 'e4', tag: '食', amount: 186, date: '2026-09-03', merchant: '盒马', note: '一周蔬菜' },
-  { id: 'e5', tag: '住', amount: 320, date: '2026-09-04', merchant: '国家电网', note: '电费' },
-  { id: 'e6', tag: '食', amount: 68, date: '2026-09-05', merchant: '美团', note: '午餐外卖' },
-  { id: 'e7', tag: '食', amount: 42, date: '2026-09-06', merchant: '星巴克', note: '美式' },
-  { id: 'e8', tag: '住', amount: 86, date: '2026-09-07', merchant: '自来水公司', note: '水费' },
-  { id: 'e9', tag: '衣', amount: 86, date: '2026-09-08', merchant: '社区洗衣', note: '衬衫护理' },
-  { id: 'e10', tag: '食', amount: 328, date: '2026-09-09', merchant: '盒马', note: '肉蛋奶' },
-  { id: 'e11', tag: '行', amount: 334, date: '2026-09-10', merchant: '中石化', note: '加油' },
-  { id: 'e12', tag: '食', amount: 56, date: '2026-09-11', merchant: '美团', note: '晚餐外卖' },
-  { id: 'e13', tag: '住', amount: 298, date: '2026-09-12', merchant: '滤芯店', note: '净水器滤芯' },
-  { id: 'e14', tag: '食', amount: 780, date: '2026-09-13', merchant: '街角小馆', note: '周末聚餐' },
-  { id: 'e15', tag: '衣', amount: 795, date: '2026-09-14', merchant: '小李皮鞋', note: '黑色乐福鞋' },
-  { id: 'e16', tag: '住', amount: 156, date: '2026-09-15', merchant: '燃气公司', note: '燃气费' },
-  { id: 'e17', tag: '食', amount: 199, date: '2026-09-16', merchant: '食材盒子', note: '月度订阅' },
-  { id: 'e18', tag: '食', amount: 801, date: '2026-09-18', merchant: '盒马', note: '补货' },
-  { id: 'e19', tag: '行', amount: 126, date: '2026-09-20', merchant: '滴滴', note: '杭州站接送' },
+  { id: 'e1', tag: '行', subCategory: '', amount: 1680, date: '2026-09-01', merchant: '航旅纵横', note: '北京机票', tripId: 't-bj' },
+  { id: 'e2', tag: '行', subCategory: '', amount: 980, date: '2026-09-01', merchant: '国贸酒店', note: '两晚住宿', tripId: 't-bj' },
+  { id: 'e3', tag: '衣', subCategory: '', amount: 399, date: '2026-09-02', merchant: '优衣库', note: '白色牛津衬衫' },
+  { id: 'e4', tag: '食', subCategory: '买菜食材', amount: 186, date: '2026-09-03', merchant: '盒马', note: '一周蔬菜' },
+  { id: 'e5', tag: '住', subCategory: '', amount: 320, date: '2026-09-04', merchant: '国家电网', note: '电费' },
+  { id: 'e6', tag: '食', subCategory: '外卖', amount: 68, date: '2026-09-05', merchant: '美团', note: '午餐外卖' },
+  { id: 'e7', tag: '食', subCategory: '零食饮品', amount: 42, date: '2026-09-06', merchant: '星巴克', note: '美式' },
+  { id: 'e8', tag: '住', subCategory: '', amount: 86, date: '2026-09-07', merchant: '自来水公司', note: '水费' },
+  { id: 'e9', tag: '衣', subCategory: '', amount: 86, date: '2026-09-08', merchant: '社区洗衣', note: '衬衫护理' },
+  { id: 'e10', tag: '食', subCategory: '买菜食材', amount: 328, date: '2026-09-09', merchant: '盒马', note: '肉蛋奶' },
+  { id: 'e11', tag: '行', subCategory: '', amount: 334, date: '2026-09-10', merchant: '中石化', note: '加油' },
+  { id: 'e12', tag: '食', subCategory: '外卖', amount: 56, date: '2026-09-11', merchant: '美团', note: '晚餐外卖' },
+  { id: 'e13', tag: '住', subCategory: '', amount: 298, date: '2026-09-12', merchant: '滤芯店', note: '净水器滤芯' },
+  { id: 'e14', tag: '食', subCategory: '堂食', amount: 780, date: '2026-09-13', merchant: '街角小馆', note: '周末聚餐' },
+  { id: 'e15', tag: '衣', subCategory: '', amount: 795, date: '2026-09-14', merchant: '小李皮鞋', note: '黑色乐福鞋' },
+  { id: 'e16', tag: '住', subCategory: '', amount: 156, date: '2026-09-15', merchant: '燃气公司', note: '燃气费' },
+  { id: 'e17', tag: '食', subCategory: '买菜食材', amount: 199, date: '2026-09-16', merchant: '食材盒子', note: '月度订阅' },
+  { id: 'e18', tag: '食', subCategory: '买菜食材', amount: 801, date: '2026-09-18', merchant: '盒马', note: '补货' },
+  { id: 'e19', tag: '行', subCategory: '', amount: 126, date: '2026-09-20', merchant: '滴滴', note: '杭州站接送' },
 ];
 
 export const PAST_TREND = [

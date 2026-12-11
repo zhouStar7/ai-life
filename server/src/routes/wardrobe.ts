@@ -5,7 +5,7 @@ import { recognizeClothing } from '../adapters/vision.js';
 import { readJson, uid } from '../ids.js';
 import { isLocalDate, localDate } from '../localDate.js';
 import { yuanToCents } from '../money.js';
-import { coverUrl, photoData, readPhoto, removeUnusedPhoto, storePhoto } from '../photos.js';
+import { coverUrl, outfitPhotoUrl, photoData, readPhoto, removeUnusedPhoto, storePhoto } from '../photos.js';
 import { currentMemberId } from '../requestContext.js';
 import { readSnapshot } from '../snapshot.js';
 import { blankDraft, draftsFromOrder } from '../wardrobePlan.js';
@@ -136,22 +136,113 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     return c.json({ snapshot: await readSnapshot(db) });
   });
 
+  app.get('/api/outfits/:id/photo', async (c) => {
+    const outfit = await db.outfit.findUnique({ where: { id: c.req.param('id') }, select: { photo: true } });
+    const image = outfit && await readPhoto(db, outfit.photo);
+    c.header('Cache-Control', 'private, no-store');
+    if (!image) return c.notFound();
+    c.header('Content-Type', image[1]);
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(new Uint8Array(Buffer.from(image[2], 'base64')));
+  });
+
   app.post('/api/outfits', async (c) => {
     const body = await c.req.json();
-    const itemIds = readItemIds(body?.itemIds);
-    if (itemIds.length === 0) return c.json({ error: 'empty' }, 400);
-    const duplicate = await db.$transaction(async (tx) => {
-      if (!await closetHasIds(tx, itemIds)) return null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'invalid' }, 400);
+    if (body.itemIds !== undefined && (!Array.isArray(body.itemIds) || body.itemIds.some((id: unknown) => typeof id !== 'string'))) {
+      return c.json({ error: 'invalid' }, 400);
+    }
+    const itemIds = readItemIds(body.itemIds);
+    const rawPhoto = body.photo === undefined || body.photo === '' ? '' : body.photo;
+    if (rawPhoto && !photoData(rawPhoto)) return c.json({ error: 'invalid' }, 400);
+    if (itemIds.length === 0 && !rawPhoto) return c.json({ error: 'empty' }, 400);
+    const date = body.date === undefined ? localDate() : body.date === '' ? '' : isLocalDate(body.date) ? body.date : null;
+    if (date === null) return c.json({ error: 'invalid' }, 400);
+    if (body.name !== undefined && typeof body.name !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.note !== undefined && typeof body.note !== 'string') return c.json({ error: 'invalid' }, 400);
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+    const favorite = body.favorite === true;
+    const result = await db.$transaction(async (tx) => {
+      if (itemIds.length > 0 && !await closetHasIds(tx, itemIds)) return null;
       const outfits = await tx.outfit.findMany();
       const joined = itemIds.join();
-      if (outfits.some((outfit) => readJson<string[]>(outfit.itemIds, []).join() === joined)) return true;
+      if (!rawPhoto && body.allowDuplicate !== true && itemIds.length > 0 && outfits.some((outfit) => outfit.date === date && readJson<string[]>(outfit.itemIds, []).join() === joined)) {
+        return { duplicate: true, id: null as string | null };
+      }
+      const id = uid('o');
+      const photo = rawPhoto ? await storePhoto(tx, rawPhoto) : '';
       await tx.outfit.create({
-        data: { id: uid('o'), name: body.name || `今日推荐 ${outfits.length + 1}`, itemIds: JSON.stringify(itemIds), favorite: false },
+        data: {
+          id,
+          name: name || `今日推荐 ${outfits.length + 1}`,
+          itemIds: JSON.stringify(itemIds),
+          favorite,
+          date,
+          photo,
+          note,
+        },
       });
-      return false;
+      return { duplicate: false, id };
     });
-    if (duplicate === null) return c.json({ error: 'invalid' }, 400);
-    return c.json({ snapshot: await readSnapshot(db), duplicate });
+    if (result === null) return c.json({ error: 'invalid' }, 400);
+    return c.json({ snapshot: await readSnapshot(db), duplicate: result.duplicate, id: result.id });
+  });
+
+  app.patch('/api/outfits/:id', async (c) => {
+    const body = await c.req.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'invalid' }, 400);
+    if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) return c.json({ error: 'invalid' }, 400);
+    if (body.date !== undefined && body.date !== '' && !isLocalDate(body.date)) return c.json({ error: 'invalid' }, 400);
+    if (body.itemIds !== undefined && (!Array.isArray(body.itemIds) || body.itemIds.some((id: unknown) => typeof id !== 'string'))) {
+      return c.json({ error: 'invalid' }, 400);
+    }
+    if (body.note !== undefined && typeof body.note !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.favorite !== undefined && typeof body.favorite !== 'boolean') return c.json({ error: 'invalid' }, 400);
+    if (body.photo !== undefined && typeof body.photo !== 'string') return c.json({ error: 'invalid' }, 400);
+
+    const id = c.req.param('id');
+    const status = await db.$transaction(async (tx) => {
+      const existing = await tx.outfit.findUnique({ where: { id } });
+      if (!existing) return 404;
+      const nextItemIds = body.itemIds !== undefined ? readItemIds(body.itemIds) : readJson<string[]>(existing.itemIds, []);
+      if (body.itemIds !== undefined && nextItemIds.length > 0 && !await closetHasIds(tx, nextItemIds)) return 400;
+      let nextPhoto = existing.photo;
+      if (body.photo !== undefined && body.photo !== outfitPhotoUrl(id, existing.photo)) {
+        if (body.photo !== '' && !photoData(body.photo)) return 400;
+        nextPhoto = body.photo ? await storePhoto(tx, body.photo) : '';
+      }
+      if (nextItemIds.length === 0 && !nextPhoto) return 400;
+      await tx.outfit.update({
+        where: { id },
+        data: {
+          name: body.name !== undefined ? body.name.trim().slice(0, 80) : undefined,
+          date: body.date !== undefined ? body.date : undefined,
+          itemIds: body.itemIds !== undefined ? JSON.stringify(nextItemIds) : undefined,
+          photo: nextPhoto,
+          note: body.note !== undefined ? body.note.trim().slice(0, 300) : undefined,
+          favorite: body.favorite !== undefined ? body.favorite : undefined,
+        },
+      });
+      if (nextPhoto !== existing.photo) await removeUnusedPhoto(tx, existing.photo);
+      return null;
+    });
+    if (status) return c.json({ error: status === 404 ? 'missing' : 'invalid' }, status);
+    return c.json({ snapshot: await readSnapshot(db) });
+  });
+
+  app.delete('/api/outfits/:id', async (c) => {
+    const id = c.req.param('id');
+    const removed = await db.$transaction(async (tx) => {
+      const outfit = await tx.outfit.findUnique({ where: { id }, select: { photo: true } });
+      if (!outfit) return false;
+      await tx.outfit.delete({ where: { id } });
+      await removeUnusedPhoto(tx, outfit.photo);
+      await tx.memberState.updateMany({ where: { memberId: currentMemberId(), activeOutfitId: id }, data: { activeOutfitId: null } });
+      return true;
+    });
+    if (!removed) return c.json({ error: 'missing' }, 404);
+    return c.json({ snapshot: await readSnapshot(db) });
   });
 
   app.post('/api/outfits/:id/favorite', async (c) => {

@@ -610,6 +610,32 @@ html[data-modal="open"] .viewport { overflow: hidden; }
 @media (max-width: 360px) {
   .module-arrow { display: none; }
 }
+.subcat-bar-row {
+  display: grid;
+  grid-template-columns: 88px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.subcat-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-inner);
+  overflow: hidden;
+}
+.subcat-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tag-food);
+}
+@media (max-width: 600px) {
+  .subcat-bar-row {
+    grid-template-columns: 72px 1fr;
+  }
+  .subcat-bar-row > :last-child {
+    grid-column: 1 / -1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }

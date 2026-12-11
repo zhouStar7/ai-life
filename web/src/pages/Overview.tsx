@@ -4,6 +4,8 @@ import { useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
 import { monthExpenses, share, sumAmount, todayLabel, yuan } from '../format';
 import { defaultSpendingMonth, isMonth } from '../../../shared/spending';
+import { pantryExpiryInfo, sortPantryItems } from '../../../shared/diet';
+import { computeRoomEnvironments, isControllableDomain } from '../../../shared/home';
 import { tripStatus } from '../../../shared/trips';
 import { useStore } from '../store';
 import { useAuth } from '../auth';
@@ -33,6 +35,19 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
     ...store.devices.filter((device) => device.offline).map((device) => `ha-offline-${device.id}`),
     ...store.alerts.filter((alert) => !alert.handled && alert.level === '高').map((alert) => alert.id),
   ]).size;
+  const homeEntities = store.home.entities ?? [];
+  const roomEnvs = computeRoomEnvironments(homeEntities, store.home.areas ?? []);
+  const firstTemp = roomEnvs.find((r) => r.temperature !== undefined);
+  const firstHum = roomEnvs.find((r) => r.humidity !== undefined);
+  const pinnedQuickDevices = homeEntities
+    .filter((e) => e.pinned && isControllableDomain(e.domain) && e.visibility !== 'hide' && !e.offline && e.effectiveSafety !== 'L3')
+    .slice(0, 4);
+  const homeSummaryLine = abnormal > 0
+    ? `${abnormal} 项异常`
+    : [
+      firstTemp?.temperature !== undefined ? `室内 ${firstTemp.temperature}°C` : '',
+      firstHum?.humidity !== undefined ? `湿度 ${firstHum.humidity}%` : '',
+    ].filter(Boolean).join(' · ') || '状态正常';
   const upcoming = store.trips
     .filter((trip) => {
       const status = tripStatus(trip, today);
@@ -41,8 +56,20 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
     .sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''))[0];
   const filterAlert = store.alerts.find((alert) => alert.id === 'a-filter');
   const liveAlerts = store.home.connected ? store.alerts.filter((alert) => !alert.handled && alert.id.startsWith('ha-')) : [];
+  const expiringPantry = sortPantryItems(store.pantryItems, today)
+    .filter((item) => item.stockStatus !== 'out')
+    .map((item) => ({ item, info: pantryExpiryInfo(item.expiresAt, today, item.remindDaysBefore) }))
+    .filter(({ info }) => info.status === 'expired' || info.status === 'expiring_soon');
 
   const tips = [
+    ...(expiringPantry.length > 0 ? [{
+      id: 'pantry-expiry',
+      icon: 'diet' as const,
+      title: `冰箱有 ${expiringPantry.length} 项食材已过期或即将到期`,
+      detail: expiringPantry.slice(0, 3).map(({ item, info }) => `${item.name}（${info.label}）`).join('、'),
+      done: false,
+      action: async () => { navigate('/diet?tab=pantry'); },
+    }] : []),
     {
       id: 'outfit',
       icon: 'wardrobe' as const,
@@ -124,7 +151,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
         <button type="button" className="card stat link-card life-home" onClick={() => navigate('/home')}>
           <span className="module-top"><span className="module-icon"><Icon name="home" /></span><span>家居</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{online}<small>台在线</small></strong>
-          <span className={abnormal > 0 ? 'module-warning' : undefined}>{abnormal > 0 ? `${abnormal} 项异常` : '状态正常'}</span>
+          <span className={abnormal > 0 ? 'module-warning' : undefined}>{homeSummaryLine}</span>
         </button>
         <button type="button" className="card stat link-card life-travel" onClick={() => navigate('/travel')}>
           <span className="module-top"><span className="module-icon"><Icon name="travel" /></span><span>出行</span><span className="module-arrow" aria-hidden="true">→</span></span>
@@ -132,6 +159,26 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
           <span>{upcoming?.dateLabel ?? '可以新建一趟'}</span>
         </button>
       </section>
+
+      {pinnedQuickDevices.length > 0 ? (
+        <section className="card" style={{ marginBottom: 14, padding: '12px 16px' }} aria-label="常用家居快捷控制">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13 }}>常用家居快捷开关</strong>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {pinnedQuickDevices.map((dev) => (
+                <button
+                  key={dev.id}
+                  type="button"
+                  className={dev.on ? 'pill active' : 'pill'}
+                  onClick={() => void store.controlEntity(dev.id, dev.on ? 'turn_off' : 'turn_on', {}, dev.name)}
+                >
+                  {dev.name} · {dev.on ? '开' : '关'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       <div className="grid-2 overview-detail">
         <article className="card daily-tips">
