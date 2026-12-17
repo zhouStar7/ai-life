@@ -1,8 +1,7 @@
 import { extractJson } from '../json.js';
 import { complete, type ModelConfig } from './model.js';
-
-export const CATEGORIES = ['上衣', '裤装', '裙装', '外套', '鞋包'] as const;
-export type WardrobeCategory = (typeof CATEGORIES)[number];
+import { CATEGORIES, isWardrobeCategory, type WardrobeCategory } from '../../../shared/wardrobe.js';
+export { CATEGORIES, type WardrobeCategory };
 
 export type ClothingDraft = {
   name: string;
@@ -12,15 +11,13 @@ export type ClothingDraft = {
   occasion: string;
 };
 
-const PROMPT = '看这张衣服照片，只返回 JSON：{"name":"","category":"上衣","color":"","season":"四季","style":""}。category 只能是上衣、裤装、裙装、外套、鞋包。color 用中文颜色。style 是风格，例如通勤、休闲、正式、运动、约会。';
+const PROMPT = `看这张衣服照片，只返回 JSON：{"name":"","category":"上衣","color":"","season":"四季","style":""}。category 只能是${CATEGORIES.join('、')}。color 用中文颜色。style 是风格，例如通勤、休闲、正式、运动、约会。`;
 
 export function clothingFromModel(content: string): ClothingDraft | null {
   const parsed = extractJson(content);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const row = parsed as Record<string, unknown>;
-  const category = typeof row.category === 'string' && CATEGORIES.includes(row.category as WardrobeCategory)
-    ? row.category as WardrobeCategory
-    : null;
+  const category = isWardrobeCategory(row.category) ? row.category : null;
   const name = typeof row.name === 'string' ? row.name.trim() : '';
   const color = typeof row.color === 'string' ? row.color.trim() : '';
   if (!category || !name || !color) return null;

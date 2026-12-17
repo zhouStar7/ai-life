@@ -18,7 +18,7 @@ test('personal workspace daily use in Chrome', async (t) => {
   const child = spawn('npm', ['run', 'dev'], {
     cwd: new URL('../../', import.meta.url), detached: true, stdio: ['ignore', 'pipe', 'pipe'],
     env: {
-      ...process.env, DATABASE_URL: `file:${join(dir, 'browser.sqlite')}`,
+      ...process.env, DATABASE_URL: `file:${join(dir, 'browser.sqlite')}`, AI_LIFE_MEDIA_DIR: join(dir, 'media'),
       AI_LIFE_WEB_PORT: String(webPort), AI_LIFE_API_PORT: String(apiPort),
       AI_LIFE_SHORTCUT_TOKEN: shortcutToken, TZ: 'Asia/Shanghai',
     },
@@ -341,6 +341,31 @@ test('personal workspace daily use in Chrome', async (t) => {
     await page.getByRole('heading', { name: '行李清单' }).waitFor();
     const [trip] = (await snapshot()).trips;
     assert.ok(trip.timeline.length && trip.packing.length);
+  });
+  await t.test('wardrobe upload preserves transparent pixels and the original file', async () => {
+    const results = await page.evaluate(async () => {
+      const { itemPhotosFromFile } = await import('/src/wardrobePhotos.ts');
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'blue';
+      ctx.fillRect(16, 0, 16, 16);
+      const values = [];
+      for (const type of ['image/png', 'image/webp']) {
+        const input = canvas.toDataURL(type);
+        const blob = await (await fetch(input)).blob();
+        const { cover, originalCover } = await itemPhotosFromFile(new File([blob], 'shirt', { type }));
+        const image = new Image();
+        image.src = cover;
+        await image.decode();
+        ctx.clearRect(0, 0, 32, 16);
+        ctx.drawImage(image, 0, 0);
+        values.push([input === originalCover, ctx.getImageData(2, 2, 1, 1).data[3], ctx.getImageData(25, 2, 1, 1).data[3]]);
+      }
+      return values;
+    });
+    assert.deepEqual(results, [[true, 0, 255], [true, 0, 255]]);
   });
   await t.test('Taobao share text, clipboard cover and order bookmark become editable drafts', async (t) => {
     await page.goto(`${origin}/wardrobe`);

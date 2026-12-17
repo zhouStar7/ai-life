@@ -47,7 +47,7 @@ function WardrobeCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void
           <h3>{item.name}</h3>
           <button type="button" className="wardrobe-icon-button" aria-label={`${item.name} 的详情与操作`} aria-haspopup="dialog" onClick={onOpen}><Icon name="more" /></button>
         </div>
-        <p className="wardrobe-meta"><span>{item.category}</span><span>{item.season}</span><span>{item.occasion}</span></p>
+        <p className="wardrobe-meta"><span>{item.category === '鞋包' ? '鞋包（待确认）' : item.category}</span><span>{item.season}</span><span>{item.occasion}</span></p>
         <div className="wardrobe-wear">
           <span><i style={{ backgroundColor: colorHex(item.color) }} aria-hidden="true" />{item.color}</span>
           <strong>已穿 {item.wears} 次</strong>
@@ -202,7 +202,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
     setPhotoError('');
     try {
       const result = await readClothingPhotos(Array.from(files), store.recognizeClothing);
-      if (result.failed) setPhotoError(`${result.failed} 张照片读取失败，请重新选择 JPG、PNG 或 WebP 图片。`);
+      if (result.failed) setPhotoError(`${result.failed} 张照片读取失败，请重新选择不超过 16 MB 的 JPG、PNG 或 WebP 图片。`);
       if (result.drafts.length === 1) setEditor({ draft: result.drafts[0] });
       else if (result.drafts.length > 1) setBatch({ rows: result.drafts });
     } finally {

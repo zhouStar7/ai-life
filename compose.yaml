@@ -9,11 +9,14 @@ services:
       TZ: "${AI_LIFE_TZ:-Asia/Shanghai}"
       AI_LIFE_SHORTCUT_TOKEN: "${AI_LIFE_SHORTCUT_TOKEN:-}"
       AI_LIFE_LEGACY_PASSWORD: "${AI_LIFE_LEGACY_PASSWORD:-}"
+      AI_LIFE_MEDIA_DIR: "${AI_LIFE_MEDIA_DIR:-/app/server/data/media}"
       WEATHER_URL: "${WEATHER_URL:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - data:/app/server/data
+      # Optional NAS bind mount, using the default container media path:
+      # - /volume1/docker/ai-life/media:/app/server/data/media
 
 volumes:
   data:

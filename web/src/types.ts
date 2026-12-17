@@ -1,8 +1,8 @@
 export const SPEND_TAGS = ['衣', '食', '住', '行'] as const;
 export type SpendTag = (typeof SPEND_TAGS)[number];
 
-export const CATEGORIES = ['上衣', '裤装', '裙装', '外套', '鞋包'] as const;
-export type WardrobeCategory = (typeof CATEGORIES)[number];
+import type { WardrobeCategory, WardrobeStatus } from '../../shared/wardrobe';
+export { CATEGORIES, type WardrobeCategory } from '../../shared/wardrobe';
 
 export const MEAL_SLOTS = ['早餐', '午餐', '晚餐', '加餐'] as const;
 export type MealSlot = (typeof MEAL_SLOTS)[number];
@@ -48,7 +48,10 @@ export type {
 export interface WardrobeItem {
   id: string;
   name: string;
-  category: WardrobeCategory;
+  category: WardrobeCategory | '鞋包';
+  status?: WardrobeStatus;
+  originalCover?: string;
+  legacyWears?: number | null;
   season: string;
   color: string;
   occasion: string;
@@ -343,7 +346,7 @@ export interface BillDraft extends BillIdentity {
   note: string;
 }
 
-export type ClothingDraft = Pick<WardrobeItem, 'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'price'>;
+export type ClothingDraft = Pick<WardrobeItem, 'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'originalCover' | 'price'>;
 
 export interface Budgets {
   total: number;

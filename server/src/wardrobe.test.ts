@@ -15,6 +15,7 @@ import { seedIfEmpty } from './seed.js';
 import { draftsFromOrder, planOutfit, similarItems } from './wardrobePlan.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'ai-life-wardrobe-'));
+process.env.AI_LIFE_MEDIA_DIR = path.join(dir, 'media');
 process.env.DATABASE_URL = `file:${path.join(dir, 'test.sqlite')}`;
 execSync('npx prisma db push --skip-generate', {
   cwd: path.join(import.meta.dirname, '..'),
@@ -69,7 +70,7 @@ test('outfit plan uses the closet, prefers rarely worn pieces, and rotates', () 
 test('duplicate check uses category, name and normalized color', () => {
   const hits = similarItems(SEED_ITEMS, { name: '牛津衬衫', color: '黑色', category: '上衣' });
   assert.deepEqual(hits.map((item) => item.id), ['w1']);
-  const styled = similarItems(SEED_ITEMS, { name: '新乐福', color: '黑', category: '鞋包' });
+  const styled = similarItems(SEED_ITEMS, { name: '新乐福', color: '黑', category: '鞋' });
   assert.equal(similarItems(SEED_ITEMS, { name: '黑裤', color: '黑', category: '裤装' }).length, 0);
   assert.deepEqual(styled.map((item) => item.id), ['w5']);
   const different = similarItems(SEED_ITEMS, { name: '亚麻衬衫', color: '白色', category: '上衣' }, 'w1');
@@ -106,7 +107,7 @@ test('suggestion and order drafts stay on the closet without a model', async () 
   const order = await json('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ text: '深蓝直筒牛仔裤\n白色运动鞋' }) });
   assert.equal(order.status, 200);
   assert.equal(order.body.drafts[0].category, '裤装');
-  assert.equal(order.body.drafts[1].category, '鞋包');
+  assert.equal(order.body.drafts[1].category, '鞋');
 
   const manual = await json('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ image: 'data:image/png;base64,aaaa' }) });
   assert.equal(manual.status, 200);

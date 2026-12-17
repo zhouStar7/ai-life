@@ -1,3 +1,5 @@
+import { migrateLegacyCategory } from '../../shared/wardrobe.js';
+
 export type WardrobePick = {
   id: string;
   name: string;
@@ -31,10 +33,11 @@ export function pickTravelOutfit(items: WardrobePick[], destination: string, wea
   const cold = weatherOn && (rainy || COLD_CITIES.some((city) => destination.includes(city)) || (temp !== null && temp <= 16));
   const hot = weatherOn && !rainy && (HOT_CITIES.some((city) => destination.includes(city)) || (temp !== null && temp >= 28));
   const top = find(items, '上衣', ['通勤', '外出']) ?? find(items, '上衣');
-  const bottom = find(items, '裤装') ?? (!cold ? find(items, '裙装') : undefined);
-  const shoes = find(items, '鞋包', cold || !hot ? ['通勤', '外出'] : ['运动', '日常', '通勤']) ?? find(items, '鞋包');
+  const bottom = find(items, '裤装') ?? (!cold ? find(items, '半身裙') : undefined);
+  const shoes = find(items, '鞋', cold || !hot ? ['通勤', '外出'] : ['运动', '日常', '通勤']) ?? find(items, '鞋');
   const coat = cold ? find(items, '外套') : undefined;
-  const picked = unique([coat, top, bottom, shoes]);
+  const dress = !top || !bottom ? find(items, '连衣裙') : undefined;
+  const picked = unique(dress ? [coat, dress, shoes] : [coat, top, bottom, shoes]);
   const place = destination || '这次出行';
   const reason = weatherOn
     ? `${place}，${weatherLabel}，从当前衣橱按目的地和天气选了这几件。`
@@ -63,7 +66,7 @@ export function mealReason(meal: MealPick, destination: string) {
 }
 
 function find(items: WardrobePick[], category: string, occasions?: string[]) {
-  const rows = items.filter((item) => item.category === category);
+  const rows = items.filter((item) => migrateLegacyCategory(item.category, item.name) === category);
   if (!occasions) return rows[0];
   return rows.find((item) => occasions.includes(item.occasion)) ?? rows[0];
 }

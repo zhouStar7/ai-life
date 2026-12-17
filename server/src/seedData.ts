@@ -2,9 +2,9 @@ export const SEED_ITEMS = [
   { id: 'w1', name: '白色牛津衬衫', category: '上衣', season: '春夏', color: '白色', occasion: '通勤', wears: 12, createdAt: '2026-08-02' },
   { id: 'w2', name: '深蓝直筒牛仔裤', category: '裤装', season: '四季', color: '深蓝', occasion: '日常', wears: 28, createdAt: '2026-03-11' },
   { id: 'w3', name: '米色风衣', category: '外套', season: '春秋', color: '米色', occasion: '外出', wears: 6, createdAt: '2026-09-01' },
-  { id: 'w4', name: '白色运动鞋', category: '鞋包', season: '四季', color: '白色', occasion: '运动', wears: 19, createdAt: '2026-05-20' },
-  { id: 'w5', name: '黑色乐福鞋', category: '鞋包', season: '四季', color: '黑色', occasion: '通勤', wears: 15, createdAt: '2026-04-18' },
-  { id: 'w6', name: '碎花半身裙', category: '裙装', season: '夏', color: '碎花', occasion: '约会', wears: 4, createdAt: '2026-06-08' },
+  { id: 'w4', name: '白色运动鞋', category: '鞋', season: '四季', color: '白色', occasion: '运动', wears: 19, createdAt: '2026-05-20' },
+  { id: 'w5', name: '黑色乐福鞋', category: '鞋', season: '四季', color: '黑色', occasion: '通勤', wears: 15, createdAt: '2026-04-18' },
+  { id: 'w6', name: '碎花半身裙', category: '半身裙', season: '夏', color: '碎花', occasion: '约会', wears: 4, createdAt: '2026-06-08' },
 ];
 
 export const SEED_OUTFITS = [
