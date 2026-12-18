@@ -13,6 +13,8 @@ import { currentTheme, selectTheme, THEMES } from '../theme';
 
 export function SettingsPage() {
   const store = useStore();
+  const { session } = useAuth();
+  const canConfigure = Boolean(session.member?.isOwner || session.demo);
   const [budgetEdits, setBudgetEdits] = useState<Partial<Budgets>>({});
   const draft = { ...store.budgets, ...budgetEdits };
   const [testDevice, setTestDevice] = useState('');
@@ -49,8 +51,8 @@ export function SettingsPage() {
         </form>
       </article>
       <PackingCache />
-      <WeatherSettings />
-      <ModelSettings />
+      <WeatherSettings canEdit={canConfigure} />
+      <ModelSettings canEdit={canConfigure} />
       <article className="card">
         <h2>数据接入</h2>
         <div className="toggle-row"><span>账单导入</span><span className="chip">CSV / 截图</span></div>

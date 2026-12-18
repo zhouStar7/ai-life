@@ -76,6 +76,9 @@ test('one owner wins first registration and accounts remain isolated', async (t)
   assert.deepEqual((await secondSnapshot.json()).expenses, []);
   assert.equal((await app.request('/api/auth/members', json(account('third'), cookie))).status, 403);
   assert.equal((await app.request('/api/meals/shortcut-drafts', { headers: { cookie } })).status, 403);
+  assert.equal((await app.request('/api/weather', { ...json({ clear: true }, cookie), method: 'PUT' })).status, 403);
+  assert.equal((await app.request('/api/weather/check', json({ city: '三亚' }, cookie))).status, 403);
+  assert.equal((await app.request('/api/model/check', json({ capability: 'image_gen' }, cookie))).status, 403);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie, 'x-account-session': session.cacheSession } })).status, 401);
   assert.equal((await app.request('/api/auth/logout', { method: 'POST', headers: { cookie } })).status, 200);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie } })).status, 401);

@@ -1,3 +1,4 @@
+import { weatherSettings } from './adapters/weather.js';
 import type { PrismaClient } from '@prisma/client';
 import { DEFAULT_HA_BASE } from './adapters/home-assistant.js';
 import { isVisiblePrimaryDevice, toHomeEntityView } from './homeBridge.js';
@@ -111,6 +112,7 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
     budgets: { total: centsToYuan(budget.totalCents), 衣: centsToYuan(budget.clothCents), 食: centsToYuan(budget.foodCents), 住: centsToYuan(budget.homeCents), 行: centsToYuan(budget.tripCents) },
     notices: { outfit: notice.outfit, budget: notice.budget, device: notice.device },
     suggestionIndex: state.suggestionIndex,
+    weatherSettings: weatherSettings(profile),
     weatherOn: session.weatherOn,
     weatherLabel: session.weatherLabel,
     weatherCity: session.weatherCity,
@@ -121,6 +123,12 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
     activeScene: session.activeScene,
     activeTripId: state.activeTripId,
     adoptedTips: readJson<string[]>(state.adoptedTips, []),
+    imageModel: {
+      configured: Boolean(profile.imageModelName && (profile.imageModelUseSameEndpoint ? profile.modelBase : profile.imageModelBase)),
+      useSameEndpoint: profile.imageModelUseSameEndpoint,
+      baseUrl: profile.imageModelBase,
+      model: profile.imageModelName,
+    },
     model: {
       configured: Boolean(profile.modelBase),
       baseUrl: profile.modelBase,

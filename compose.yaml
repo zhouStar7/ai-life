@@ -10,6 +10,8 @@ services:
       AI_LIFE_SHORTCUT_TOKEN: "${AI_LIFE_SHORTCUT_TOKEN:-}"
       AI_LIFE_LEGACY_PASSWORD: "${AI_LIFE_LEGACY_PASSWORD:-}"
       AI_LIFE_MEDIA_DIR: "${AI_LIFE_MEDIA_DIR:-/app/server/data/media}"
+      QWEATHER_API_HOST: "${QWEATHER_API_HOST:-}"
+      QWEATHER_API_KEY: "${QWEATHER_API_KEY:-}"
       WEATHER_URL: "${WEATHER_URL:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"

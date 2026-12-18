@@ -8,9 +8,10 @@ import { readSnapshot } from './snapshot.js';
 const noWrite = new Set([
   '/api/agent/arrange', '/api/bills/preview', '/api/model/check', '/api/meals/estimate',
   '/api/meals/recognize-photo', '/api/recipes/import/preview', '/api/trips/parse',
+  '/api/weather/check', '/api/weather/refresh',
   '/api/wardrobe/drafts', '/api/wardrobe/recognize',
 ]);
-const external = /^\/api\/(?:home\/sync$|home\/entities\/[^/]+\/control$|home\/batch\/control$|home\/scripts\/[^/]+\/trigger$|home\/automations\/[^/]+\/(?:toggle|trigger)$|scenes\/[^/]+$|devices\/[^/]+\/toggle$|weather\/refresh$)/;
+const external = /^\/api\/(?:home\/sync$|home\/entities\/[^/]+\/control$|home\/batch\/control$|home\/scripts\/[^/]+\/trigger$|home\/automations\/[^/]+\/(?:toggle|trigger)$|scenes\/[^/]+$|devices\/[^/]+\/toggle$)/;
 
 export function mutations(db: PrismaClient): MiddlewareHandler {
   const scoped = contextualDb(db);
