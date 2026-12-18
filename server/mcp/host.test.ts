@@ -21,9 +21,10 @@ test('external SDK host discovers and calls exactly the three read-only tools', 
     INSERT INTO SessionState VALUES ('local', 1, '10°C 雨');
     CREATE TABLE MemberState(memberId, suggestionIndex, activeTripId);
     INSERT INTO MemberState VALUES ('local', 0, 'trip'), ('other', 0, 'other-trip');
-    CREATE TABLE WardrobeItem(id, memberId DEFAULT 'local', name, category, season, color, occasion, wears);
+    CREATE TABLE WardrobeItem(id, memberId DEFAULT 'local', name, category, season, color, occasion, wears, status DEFAULT 'wearing');
     INSERT INTO WardrobeItem (id,name,category,season,color,occasion,wears) VALUES ('shirt','衬衫','上衣','四季','白','通勤',1), ('pants','长裤','裤装','四季','黑','通勤',3), ('shoes','靴','鞋包','秋冬','黑','通勤',2), ('coat','风衣','外套','秋冬','蓝','通勤',0);
-    INSERT INTO WardrobeItem VALUES ('other-shirt','other','hidden-sentinel','上衣','四季','白','通勤',0);
+    INSERT INTO WardrobeItem VALUES ('other-shirt','other','hidden-sentinel','上衣','四季','白','通勤',0,'wearing');
+    INSERT INTO WardrobeItem VALUES ('old-shirt','local','hidden-sentinel','上衣','四季','白','通勤',0,'archived');
     CREATE TABLE Trip(id, memberId, title, packing, tickets);
     INSERT INTO Trip VALUES ('trip','local','杭州出差','[{"id":"p1","text":"充电器","done":true,"private":"hidden-sentinel"}]','hidden-sentinel'), ('other-trip','other','hidden-sentinel','[]','');
     CREATE TABLE Budget(memberId, totalCents, clothCents, foodCents, homeCents, tripCents);

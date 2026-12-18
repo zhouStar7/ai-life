@@ -7,6 +7,8 @@ import { isLocalDate, localDate } from '../localDate.js';
 import { mediaImage } from '../mediaStorage.js';
 import { yuanToCents } from '../money.js';
 import { coverUrl, outfitPhotoUrl, photoData, readPhoto, removeUnusedPhoto, storePhoto } from '../photos.js';
+import { adoptPlan, closetHasIds, itemReferenced } from '../wardrobeRecords.js';
+import { registerWardrobeRecords } from './wardrobeRecords.js';
 import { currentMemberId } from '../requestContext.js';
 import { readSnapshot } from '../snapshot.js';
 import { blankDraft, draftsFromOrder } from '../wardrobePlan.js';
@@ -55,11 +57,9 @@ function readItemIds(value: unknown): string[] {
   return [...new Set(value)];
 }
 
-async function closetHasIds(db: Prisma.TransactionClient, ids: string[]) {
-  return (await db.wardrobeItem.count({ where: { id: { in: ids } } })) === ids.length;
-}
-
 export function registerWardrobe(app: Hono, db: PrismaClient) {
+  registerWardrobeRecords(app, db);
+
   app.get('/api/items/:id/cover', async (c) => {
     const item = await db.wardrobeItem.findUnique({ where: { id: c.req.param('id') }, select: { cover: true, originalCover: true } });
     const image = item && await readPhoto(db, c.req.query('original') === '1' ? item.originalCover || item.cover : item.cover);
@@ -90,7 +90,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
 
   app.get('/api/items', async (c) => {
     const snap = await readSnapshot(db);
-    return c.json(snap.items);
+    return c.json(c.req.query('archived') === 'true' ? snap.archivedItems : snap.items);
   });
 
   app.post('/api/items', async (c) => {
@@ -113,7 +113,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
   });
 
   app.patch('/api/items/:id', async (c) => {
-    const body: Partial<ItemBody> = await c.req.json();
+    const body: Partial<ItemBody> & { status?: string } = await c.req.json();
     if (!body || !validItemFields(body)) return c.json({ error: 'invalid' }, 400);
     const id = c.req.param('id');
     const status = await db.$transaction(async (tx) => {
@@ -128,7 +128,8 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       const covers = replacing ? await storeCovers(body.cover!, sameOriginal ? undefined : original) : item;
       await tx.wardrobeItem.update({ where: { id }, data: {
         name: body.name?.trim(), category: body.category, season: body.season, color: body.color?.trim(), occasion: body.occasion,
-        ...covers, priceCents: body.price === undefined ? undefined : yuanToCents(body.price),
+        ...covers, ...(body.status === 'wearing' ? { status: 'wearing', archivedAt: null } : {}),
+        priceCents: body.price === undefined ? undefined : yuanToCents(body.price),
       } });
       if (replacing) {
         for (const ref of new Set([item.cover, item.originalCover])) await removeUnusedPhoto(tx, ref);
@@ -144,6 +145,12 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const removed = await db.$transaction(async (tx) => {
       const item = await tx.wardrobeItem.findUnique({ where: { id }, select: { cover: true, originalCover: true } });
       if (!item) return false;
+      if (c.req.query('force') !== 'true' || await itemReferenced(tx, id)) {
+        await tx.wardrobeItem.updateMany({
+          where: { id, status: { not: 'archived' } }, data: { status: 'archived', archivedAt: localDate() },
+        });
+        return true;
+      }
       await tx.wardrobeItem.delete({ where: { id } });
       for (const ref of new Set([item.cover, item.originalCover])) await removeUnusedPhoto(tx, ref);
       return true;
@@ -172,7 +179,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const rawPhoto = body.photo === undefined || body.photo === '' ? '' : body.photo;
     if (rawPhoto && !mediaImage(rawPhoto)) return c.json({ error: 'invalid' }, 400);
     if (itemIds.length === 0 && !rawPhoto) return c.json({ error: 'empty' }, 400);
-    const date = body.date === undefined ? localDate() : body.date === '' ? '' : isLocalDate(body.date) ? body.date : null;
+    const date = body.date === undefined || body.date === '' ? '' : isLocalDate(body.date) ? body.date : null;
     if (date === null) return c.json({ error: 'invalid' }, 400);
     if (body.name !== undefined && typeof body.name !== 'string') return c.json({ error: 'invalid' }, 400);
     if (body.note !== undefined && typeof body.note !== 'string') return c.json({ error: 'invalid' }, 400);
@@ -222,7 +229,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       const existing = await tx.outfit.findUnique({ where: { id } });
       if (!existing) return 404;
       const nextItemIds = body.itemIds !== undefined ? readItemIds(body.itemIds) : readJson<string[]>(existing.itemIds, []);
-      if (body.itemIds !== undefined && nextItemIds.length > 0 && !await closetHasIds(tx, nextItemIds)) return 400;
+      if (body.itemIds !== undefined && nextItemIds.length > 0 && !await closetHasIds(tx, nextItemIds, readJson<string[]>(existing.itemIds, []))) return 400;
       let nextPhoto = existing.photo;
       if (body.photo !== undefined && body.photo !== outfitPhotoUrl(id, existing.photo)) {
         if (body.photo !== '' && !mediaImage(body.photo)) return 400;
@@ -270,16 +277,21 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
 
   app.post('/api/outfits/:id/apply', async (c) => {
     const id = c.req.param('id');
-    const applied = await db.$transaction(async (tx) => {
+    const body = await c.req.json().catch(() => ({}));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'invalid' }, 400);
+    const date = body.date === undefined ? localDate() : body.date;
+    if (!isLocalDate(date)) return c.json({ error: 'invalid' }, 400);
+    const result = await db.$transaction(async (tx) => {
       const outfit = await tx.outfit.findUnique({ where: { id } });
-      if (!outfit) return false;
-      const ids = readJson<string[]>(outfit.itemIds, []);
-      await tx.wardrobeItem.updateMany({ where: { id: { in: ids } }, data: { wears: { increment: 1 } } });
+      if (!outfit) return 404;
+      const plan = await adoptPlan(tx, { date, title: outfit.name, source: 'outfit', itemIds: readJson<string[]>(outfit.itemIds, []) });
+      if (!plan) return 400;
       await tx.memberState.update({ where: { memberId: currentMemberId() }, data: { activeOutfitId: id } });
-      return true;
+      return plan;
     });
-    if (!applied) return c.json({ error: 'missing' }, 404);
-    return c.json({ snapshot: await readSnapshot(db) });
+    if (result === 404) return c.json({ error: 'missing' }, 404);
+    if (result === 400) return c.json({ error: 'invalid' }, 400);
+    return c.json({ snapshot: await readSnapshot(db), ...result });
   });
 
   app.post('/api/wardrobe/drafts', async (c) => {
@@ -316,7 +328,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const [state, session, items, profile] = await Promise.all([
       db.memberState.findUniqueOrThrow({ where: { memberId: currentMemberId() } }),
       db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
-      db.wardrobeItem.findMany({ select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true } }),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } }, select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true } }),
       db.profile.findUniqueOrThrow({ where: { id: 'local' } }),
     ]);
     const config = profile.modelBase ? { baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName } : null;
@@ -327,7 +339,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
   app.post('/api/wardrobe/suggestion/refresh', async (c) => {
     await db.memberState.update({
       where: { memberId: currentMemberId() },
-      data: { suggestionIndex: { increment: 1 }, outfitAdopted: false },
+      data: { suggestionIndex: { increment: 1 } },
     });
     return c.json({ snapshot: await readSnapshot(db) });
   });
@@ -336,18 +348,14 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const body = await c.req.json();
     const itemIds = readItemIds(body?.itemIds);
     if (itemIds.length === 0) return c.json({ error: 'empty' }, 400);
-    const memberId = currentMemberId();
-    const adopted = await db.$transaction(async (tx) => {
-      if (!await closetHasIds(tx, itemIds)) return null;
-      const state = await tx.memberState.findUniqueOrThrow({ where: { memberId } });
-      if (state.outfitAdopted) return false;
-      const tips = new Set(readJson<string[]>(state.adoptedTips, []));
-      await tx.wardrobeItem.updateMany({ where: { id: { in: itemIds } }, data: { wears: { increment: 1 } } });
-      await tx.memberState.update({ where: { memberId }, data: { outfitAdopted: true, adoptedTips: JSON.stringify([...tips.add('outfit')]) } });
-      return true;
-    });
-    if (adopted === null) return c.json({ error: 'invalid' }, 400);
-    return c.json({ snapshot: await readSnapshot(db), adopted });
+    const date = body.date === undefined ? localDate() : body.date;
+    if (!isLocalDate(date)) return c.json({ error: 'invalid' }, 400);
+    const result = await db.$transaction(tx => adoptPlan(tx, {
+      itemIds, date, source: 'suggestion',
+      title: typeof body.title === 'string' ? body.title.trim().slice(0, 100) : '推荐穿搭',
+    }));
+    if (!result) return c.json({ error: 'invalid' }, 400);
+    return c.json({ snapshot: await readSnapshot(db), ...result });
   });
 
   app.post('/api/session/weather', async (c) => {
@@ -356,7 +364,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       await tx.sessionState.update({ where: { id: 'local' }, data: {
         weatherOn: !session.weatherOn && Boolean(session.weatherLabel && session.weatherLabel !== '天气未知'),
       } });
-      await tx.memberState.update({ where: { memberId: currentMemberId() }, data: { suggestionIndex: 0, outfitAdopted: false } });
+      await tx.memberState.update({ where: { memberId: currentMemberId() }, data: { suggestionIndex: 0 } });
     });
     return c.json({ snapshot: await readSnapshot(db) });
   });

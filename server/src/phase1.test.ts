@@ -93,7 +93,9 @@ test('model plan adopts outfit, meal, away scene, packing and travel expense onc
     const before = await json('/api/snapshot');
     const adopted = await json('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key: arranged.body.key, actions: arranged.body.actions }) });
     const snap = adopted.body.snapshot;
-    assert.equal(snap.items.find((item: { id: string }) => item.id === 'w3').wears, 7);
+    assert.equal(snap.items.find((item: { id: string }) => item.id === 'w3').wears, 0);
+    assert.deepEqual(snap.outfitPlans[0].itemIds, ['w1', 'w2', 'w3']);
+    assert.equal(snap.wearLogs.length, 0);
     assert.ok(snap.meals.some((meal: { name: string }) => meal.name === '鸡胸温蔬藜麦'));
     assert.equal(snap.activeScene, before.body.activeScene);
     assert.deepEqual(snap.devices, before.body.devices);
@@ -105,7 +107,8 @@ test('model plan adopts outfit, meal, away scene, packing and travel expense onc
     assert.equal(snap.alerts.find((alert: { id: string }) => alert.id === 'a-filter').handled, true);
     const repeat = await json('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key: 'cross', actions: arranged.body.actions }) });
     assert.equal(repeat.body.snapshot.expenses.filter((item: { id: string }) => item.id === 'e-cross').length, 1);
-    assert.equal(repeat.body.snapshot.items.find((item: { id: string }) => item.id === 'w3').wears, 7);
+    assert.deepEqual(repeat.body.snapshot.outfitPlans, snap.outfitPlans);
+    assert.equal(repeat.body.snapshot.items.find((item: { id: string }) => item.id === 'w3').wears, 0);
   } finally {
     globalThis.fetch = original;
   }
@@ -179,4 +182,20 @@ test('weather refresh records the city, source and last successful update', asyn
 test('weather failure turns the outfit reason back to occasion', async () => {
   const weather = await readWeather('http://127.0.0.1:9/weather');
   assert.equal(weather.weatherOn, false);
+});
+
+test('the same AI outfit can be planned on different dates and re-adopted after removal', async () => {
+  const actions = [{ type: 'adopt_outfit', itemIds: ['w1', 'w2'] }];
+  const adopt = (date: string) => json('/api/agent/adopt', {
+    method: 'POST', body: JSON.stringify({ key: 'outfit', actions, date }),
+  });
+  const first = await adopt('2027-01-10');
+  const plan = first.body.snapshot.outfitPlans.find((row: { date: string }) => row.date === '2027-01-10');
+  assert.deepEqual(plan.itemIds, actions[0].itemIds);
+  assert.equal((await adopt('2027-01-10')).body.results[0].status, 'skipped');
+  assert.equal((await adopt('2027-01-11')).body.results[0].status, 'done');
+  await json(`/api/wardrobe/plans/${plan.id}`, { method: 'DELETE' });
+  const again = await adopt('2027-01-10');
+  assert.equal(again.body.results[0].status, 'done');
+  assert.deepEqual(again.body.snapshot.items, first.body.snapshot.items);
 });

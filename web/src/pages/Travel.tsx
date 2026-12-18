@@ -132,10 +132,10 @@ export function TravelPage() {
               <button type="button" className="btn" onClick={() => { void store.runChain(trip.id, month).then(setChain); }}>预览准备包</button>
               {chain && chain.trip.id === trip.id && chain.budget.month === month ? (
                 <div className="note" style={{ marginTop: 12 }}>
-                  <p>穿搭：{chain.outfit.title}</p>
+                  <p>{trip.startDate || today} 穿搭计划 · {chain.outfit.title}</p>
                   <p className="muted">{chain.outfit.reason}</p>
                   <p>行李：{chain.packing.join('、') || '清单为空'}</p>
-                  <button className="btn" disabled={trip.prepAdopted || store.saving} onClick={() => store.adoptPrep(trip.id, chain.confirmation)}>{trip.prepAdopted ? '准备包已采纳' : '确认采纳准备包'}</button>
+                  <button className="btn" disabled={trip.prepAdopted || store.saving} onClick={() => store.adoptPrep(trip.id, chain.confirmation, chain.outfit)}>{trip.prepAdopted ? '准备包已采纳' : '确认采纳准备包'}</button>
                   <p>离家场景需要单独确认。</p>
                   <button className="btn-ghost" onClick={() => store.applyScene('离家')}>预览离家动作</button>
                   <p>这一顿：{chain.meal.name}</p>

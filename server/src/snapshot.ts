@@ -6,6 +6,7 @@ import { readJson } from './ids.js';
 import { defaultSpendingMonth, spendingSummary } from '../../shared/spending.js';
 import { localDate } from './localDate.js';
 import { centsToYuan, expenseToYuan } from './money.js';
+import { listPlans, listWearLogs } from './wardrobeRecords.js';
 import { coverUrl, mealPhotoUrl, outfitPhotoUrl, recipeCoverUrl } from './photos.js';
 import { currentMemberId } from './requestContext.js';
 import { tripStatus } from '../../shared/trips.js';
@@ -13,9 +14,11 @@ import type { MealFoodItem, RecipeIngredient } from '../../shared/diet.js';
 
 export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpendingMonth(localDate(), process.env.AI_LIFE_MODE === 'demo')) {
   const owner = { memberId: currentMemberId() };
-  const [items, outfits, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, state, profile, packingTemplates] = await Promise.all([
+  const [items, outfits, outfitPlans, wearLogs, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, state, profile, packingTemplates] = await Promise.all([
     db.wardrobeItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }),
     db.outfit.findMany({ where: owner, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
+    listPlans(db),
+    listWearLogs(db),
     db.meal.findMany({ where: owner }),
     db.recipe.findMany({ where: owner }),
     db.mealPlan.findMany({ where: owner, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
@@ -48,11 +51,17 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
     : homeEntities;
   const sceneBook = readSceneBook(session.haScenes);
 
+  const wardrobe = items.map(({ memberId: _memberId, cover, originalCover, priceCents, ...item }) => ({
+    ...item, cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
+    price: priceCents === null ? null : centsToYuan(priceCents),
+  }));
+  const today = localDate();
+  const hasTodayPlan = outfitPlans.some(plan => plan.date === today);
   return {
-    items: items.map(({ memberId: _memberId, cover, originalCover, priceCents, ...item }) => ({
-      ...item, cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
-      price: priceCents === null ? null : centsToYuan(priceCents),
-    })),
+    items: wardrobe.filter(item => item.status !== 'archived'),
+    archivedItems: wardrobe.filter(item => item.status === 'archived'),
+    outfitPlans,
+    wearLogs,
     outfits: outfits.map(({ memberId: _memberId, itemIds, photo, ...outfit }) => ({
       ...outfit,
       itemIds: readJson<string[]>(itemIds, []),
@@ -116,11 +125,11 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
     weatherCity: session.weatherCity,
     weatherSource: session.weatherSource,
     weatherUpdatedAt: session.weatherUpdatedAt,
-    outfitAdopted: state.outfitAdopted,
+    outfitAdopted: hasTodayPlan,
     activeOutfitId: state.activeOutfitId,
     activeScene: session.activeScene,
     activeTripId: state.activeTripId,
-    adoptedTips: readJson<string[]>(state.adoptedTips, []),
+    adoptedTips: readJson<string[]>(state.adoptedTips, []).filter(tip => tip !== 'outfit' || hasTodayPlan),
     model: {
       configured: Boolean(profile.modelBase),
       baseUrl: profile.modelBase,

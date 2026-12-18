@@ -164,7 +164,10 @@ test('trip previews and repeated prep confirmations leave connected devices unto
   const prepared = await json('/api/trips/t-bj/adopt-prep', confirm);
   assert.deepEqual(prepared.body.snapshot.devices, synced.body.snapshot.devices);
   const wears = (snap: typeof prepared.body.snapshot) => snap.items.find((item: { id: string }) => item.id === 'w1').wears;
-  assert.equal(wears(prepared.body.snapshot), wears(synced.body.snapshot) + 1);
+  assert.equal(wears(prepared.body.snapshot), wears(synced.body.snapshot));
+  const plan = prepared.body.snapshot.outfitPlans.find((row: { tripId: string }) => row.tripId === 't-bj');
+  assert.deepEqual(plan.itemIds, chained.body.chain.outfit.itemIds);
+  assert.equal(plan.date, (await db.trip.findUniqueOrThrow({ where: { id: 't-bj' } })).startDate);
   const repeated = await json('/api/trips/t-bj/adopt-prep', confirm);
   assert.deepEqual(prepared.body.snapshot, repeated.body.snapshot);
   assert.equal(calls.length, 0);

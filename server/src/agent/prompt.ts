@@ -22,7 +22,7 @@ export const ARRANGE_SYSTEM_PROMPT = [
   '3. 跨场景请求按「衣：」「食：」「住：」「行：」「支：」各写一条，顺序固定；单一场景（穿搭/饮食/家居/出行/支出）只写对应场景的 2–4 条。',
   '4. href 只能取 "/"、"/wardrobe"、"/diet"、"/home"、"/travel"、"/spending"，与主题一致。',
   '5. actions 只允许下面几种结构，字段名和取值必须完全一致；拿不到必要 ID 或金额时不要生成该动作：',
-  '{"type":"adopt_outfit","itemIds":["w1","w2"]}',
+  '{"type":"adopt_outfit","itemIds":["w1","w2"],"date":"YYYY-MM-DD","title":"通勤穿搭"}（按用户目标日期排计划，默认今天，不记录实穿）',
   '{"type":"add_meal","slot":"午餐","name":"鸡胸温蔬藜麦","time":"12:30","kcal":550,"protein":45,"carb":48,"fat":14}',
   '{"type":"add_shopping_item","name":"鸡蛋","quantity":12,"unit":"个"}',
   '{"type":"control_home","entityId":"light.living_main","action":"turn_off","label":"关客厅主灯"}',

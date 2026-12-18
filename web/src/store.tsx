@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { api, ApiError, errorDetail, mutationKey } from './api/client';
 import { loadSnapshot, saveSnapshot } from './api/snapshot';
-import { localDate } from './localDate';
+import { samePieces, wearCounts } from '../../shared/wardrobe';
+import { localDate, useLocalDate } from './localDate';
 import { estimateMeal as estimateMealText, pickRecipe, type MealDraft } from './dietPlan';
 import { HomeConfirmation, type HomePreview, type HomeResult } from './components/HomeConfirmation';
 import { uid } from './format';
@@ -47,6 +48,8 @@ import type {
   PhotoMealDraft,
   PhotoMealResult,
   Outfit,
+  OutfitPlan,
+  WearLog,
   Recipe,
   RecipeImportPreview,
   RecipeIngredient,
@@ -72,6 +75,9 @@ interface StoreValue {
   refreshWeather: (city: string) => Promise<boolean>;
   items: WardrobeItem[];
   outfits: Outfit[];
+  archivedItems: WardrobeItem[];
+  outfitPlans: OutfitPlan[];
+  wearLogs: WearLog[];
   suggestionIndex: number;
   weatherOn: boolean;
   outfitAdopted: boolean;
@@ -97,13 +103,17 @@ interface StoreValue {
   recognizeClothing: (image: string) => Promise<ClothingDraft | 'manual' | null>;
   draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
   updateItem: (item: WardrobeItem) => Promise<boolean>;
-  removeItem: (id: string) => Promise<boolean>;
+  restoreItem: (id: string) => Promise<boolean>;
+  savePlan: (plan: Omit<OutfitPlan, 'id'>, id?: string) => Promise<boolean>;
+  saveWear: (log: Omit<WearLog, 'id'>, id?: string) => Promise<boolean>;
+  removeRecord: (kind: 'plan' | 'wear', id: string) => Promise<boolean>;
+  removeItem: (id: string, force?: boolean) => Promise<boolean>;
   addOutfit: (input: { name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
   updateOutfit: (id: string, patch: Partial<Pick<Outfit, 'name' | 'itemIds' | 'date' | 'photo' | 'note' | 'favorite'>>) => Promise<boolean>;
   removeOutfit: (id: string) => Promise<boolean>;
   toggleFavorite: (id: string) => Promise<boolean>;
-  applyOutfit: (id: string) => Promise<boolean>;
-  saveSuggestion: (date?: string) => Promise<boolean>;
+  applyOutfit: (id: string, date?: string) => Promise<boolean>;
+  saveSuggestion: () => Promise<boolean>;
   adoptOutfitSuggestion: () => Promise<boolean>;
   refreshSuggestion: () => Promise<boolean>;
   toggleWeather: () => Promise<boolean>;
@@ -170,7 +180,7 @@ interface StoreValue {
   togglePack: (tripId: string, packId: string) => Promise<boolean>;
   addTrip: (input: Pick<Trip, 'title' | 'status' | 'transport' | 'dateLabel' | 'startDate' | 'endDate'>) => Promise<boolean>;
   removeTrip: (id: string) => Promise<boolean>;
-  adoptPrep: (tripId: string, confirmation: string) => Promise<boolean>;
+  adoptPrep: (tripId: string, confirmation: string, outfit: TripChain['outfit']) => Promise<boolean>;
   addExpense: (input: Omit<Expense, 'id'>) => Promise<boolean>;
   previewBills: (input: { csv?: string; image?: string }) => Promise<BillDraft[] | null>;
   importExpenses: (rows: BillDraft[]) => Promise<BillImportReceipt | { reviewRows: BillDraft[] } | null>;
@@ -179,7 +189,7 @@ interface StoreValue {
   setNotice: (key: keyof NoticePrefs, value: boolean) => Promise<boolean>;
   adoptProteinTip: () => Promise<boolean>;
   adoptFilterTip: () => Promise<boolean>;
-  executeCrossPlan: () => Promise<boolean>;
+  executeCrossPlan: (date?: string) => Promise<boolean>;
   markTip: (id: string) => Promise<boolean>;
   adoptActions: (actions: unknown[], key?: string, arrangementId?: string) => Promise<boolean>;
   setModel: (input: { baseUrl: string; model: string; apiKey: string }) => Promise<boolean>;
@@ -208,6 +218,9 @@ interface StoreValue {
 type RemoteSnapshot = {
   items: WardrobeItem[];
   outfits: Outfit[];
+  archivedItems: WardrobeItem[];
+  outfitPlans: OutfitPlan[];
+  wearLogs: WearLog[];
   meals: Meal[];
   recipes: Recipe[];
   mealPlans?: MealPlan[];
@@ -271,11 +284,14 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   demoMode?: boolean;
   reconnectSession?: () => Promise<boolean>;
 }) {
-  const [items, setItems] = useState<WardrobeItem[]>(demoMode ? SEED_ITEMS : []);
+  const today = useLocalDate();
+  const [items, setItems] = useState<WardrobeItem[]>(() => demoMode ? SEED_ITEMS.map(item => ({ ...item, legacyWears: item.wears, wears: 0 })) : []);
+  const [archivedItems, setArchivedItems] = useState<WardrobeItem[]>([]);
+  const [outfitPlans, setOutfitPlans] = useState<OutfitPlan[]>([]);
+  const [wearLogs, setWearLogs] = useState<WearLog[]>([]);
   const [outfits, setOutfits] = useState<Outfit[]>(demoMode ? SEED_OUTFITS : []);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [weatherOn, setWeatherOn] = useState(demoMode);
-  const [outfitAdopted, setOutfitAdopted] = useState(false);
   const [activeOutfitId, setActiveOutfitId] = useState<string | null>(null);
   const [meals, setMeals] = useState<Meal[]>(demoMode ? SEED_MEALS : []);
   const [recipes, setRecipes] = useState<Recipe[]>(demoMode ? SEED_RECIPES : []);
@@ -325,7 +341,10 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   const [packingTemplates, setPackingTemplates] = useState<PackingTemplate[]>([]);
 
   function applyRemote(snapshot: RemoteSnapshot) {
-    setItems(snapshot.items);
+    setItems(snapshot.wearLogs ? snapshot.items : snapshot.items.map(item => ({ ...item, legacyWears: item.legacyWears ?? item.wears, wears: 0 })));
+    setArchivedItems(snapshot.archivedItems ?? []);
+    setOutfitPlans(snapshot.outfitPlans ?? []);
+    setWearLogs(snapshot.wearLogs ?? []);
     setOutfits(snapshot.outfits);
     setMeals(snapshot.meals);
     setRecipes(snapshot.recipes);
@@ -343,7 +362,6 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setWeatherOn(snapshot.weatherOn);
     setWeatherLabel(snapshot.weatherLabel || '天气未知');
     setWeatherInfo({ weatherCity: snapshot.weatherCity || '', weatherSource: snapshot.weatherSource || '', weatherUpdatedAt: snapshot.weatherUpdatedAt || '' });
-    setOutfitAdopted(snapshot.outfitAdopted);
     setActiveOutfitId(snapshot.activeOutfitId);
     setActiveScene(snapshot.activeScene);
     setActiveTripId(snapshot.activeTripId || '');
@@ -493,7 +511,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     receipt?: BillImportReceipt;
     reviewRows?: BillDraft[];
     duplicate?: boolean;
-    adopted?: boolean;
+    results?: { type: string; error?: string }[];
     error?: string;
     scene?: HomeResult;
     chain?: TripChain;
@@ -531,6 +549,10 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         setWriteMessage(`操作未完成：${new ApiError(200, body.error).message}。请检查连接或设置后重试。`);
         return false;
       }
+      if (body.results?.some(result => result.error === 'invalid_outfit')) {
+        setWriteMessage('衣橱已变化，未加入穿搭计划。请核对其他安排后重新选搭。');
+        return false;
+      }
       saved?.(body);
       return true;
     } catch (error) {
@@ -557,8 +579,6 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     [items, suggestionIndex, weatherLabel, weatherOn, avoidIds],
   );
   const [remoteSuggestion, setRemoteSuggestion] = useState<{ key: string; value: StoreValue['suggestion'] } | null>(null);
-  const [adoptedSuggestion, setAdoptedSuggestion] = useState<{ index: number; weather: string | null; value: StoreValue['suggestion'] } | null>(null);
-  const activeWeather = weatherOn ? weatherLabel : null;
   const suggestionKey = useMemo(() => source === 'api' && model.configured && items.length ? JSON.stringify([
     model.baseUrl, model.model, suggestionIndex, weatherOn, weatherLabel,
     items.map(({ id, name, category, season, color, occasion }) => [id, name, category, season, color, occasion]).sort(),
@@ -574,11 +594,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     return () => request.abort();
   }, [suggestionKey, avoidIds]);
   const candidate = suggestionKey && remoteSuggestion?.key === suggestionKey ? remoteSuggestion.value : null;
-  const plannedSuggestion = candidate?.source === 'model' && candidate.itemIds.length > 0
+  const suggestion = candidate?.source === 'model' && candidate.itemIds.length > 0
     && candidate.itemIds.every((id) => items.some((item) => item.id === id)) ? candidate : localSuggestion;
-  const suggestion = outfitAdopted && adoptedSuggestion && adoptedSuggestion.index === suggestionIndex && adoptedSuggestion.weather === activeWeather
-    && adoptedSuggestion.value.itemIds.every((id) => items.some((item) => item.id === id))
-    ? adoptedSuggestion.value : plannedSuggestion;
+  const outfitAdopted = outfitPlans.some(plan => plan.date === today && samePieces(plan.itemIds, suggestion.itemIds));
 
   function toast(message: string) {
     const id = uid('toast');
@@ -592,8 +610,19 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setAdoptedTips((current) => (current.includes(id) ? current : [...current, id]));
   }
 
-  function bumpWears(ids: string[]) {
-    setItems((current) => current.map((item) => (ids.includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
+  function demoPlan(plan: Omit<OutfitPlan, 'id'>) {
+    if (!plan.itemIds.length || plan.itemIds.some(id => !items.some(item => item.id === id))) return;
+    const id = uid('plan');
+    setOutfitPlans(current => current.some(row => row.date === plan.date && row.tripId === plan.tripId && samePieces(row.itemIds, plan.itemIds))
+      ? current : [{ ...plan, id }, ...current]);
+  }
+
+  function demoWears(logs: WearLog[]) {
+    setWearLogs(logs);
+    const counts = wearCounts(logs);
+    const recount = (item: WardrobeItem) => ({ ...item, wears: counts.get(item.id) ?? 0 });
+    setItems(current => current.map(recount));
+    setArchivedItems(current => current.map(recount));
   }
 
   const [control, setControl] = useState<{
@@ -648,6 +677,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
 
   const value: StoreValue = {
     items,
+    archivedItems,
+    outfitPlans,
+    wearLogs,
     outfits,
     suggestionIndex,
     weatherOn,
@@ -722,14 +754,39 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('单品已更新');
       }, () => toast('单品已更新'));
     },
-    removeItem: async (id) => {
-      return commit(`/api/items/${id}`, { method: 'DELETE' }, () => {
-        setItems((current) => current.filter((item) => item.id !== id));
-        toast('已从衣橱移除');
-      }, () => toast('已从衣橱移除'));
+    removeItem: async (id, force = false) => {
+      return commit(`/api/items/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }, () => {
+        const item = items.find(row => row.id === id);
+        if (item) {
+          setItems(current => current.filter(row => row.id !== id));
+          setArchivedItems(current => [{ ...item, status: 'archived' }, ...current]);
+        } else if (force && ![...outfits, ...outfitPlans, ...wearLogs].some(row => row.itemIds.includes(id))) {
+          setArchivedItems(current => current.filter(row => row.id !== id));
+        }
+      }, ({ snapshot }) => toast(snapshot.archivedItems.some(row => row.id === id) ? '单品已归档，历史记录已保留' : '单品已彻底删除'));
     },
+    restoreItem: async (id) => commit(`/api/items/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'wearing' }) }, () => {
+      const item = archivedItems.find(row => row.id === id);
+      if (!item) return;
+      setArchivedItems(current => current.filter(row => row.id !== id));
+      setItems(current => [{ ...item, status: 'wearing' }, ...current]);
+    }, () => toast('已恢复在穿')),
+    savePlan: async (plan, id) => commit(`/api/wardrobe/plans${id ? '/' + id : ''}`, {
+      method: id ? 'PATCH' : 'POST', body: JSON.stringify(plan),
+    }, () => {
+      if (id) setOutfitPlans(current => current.map(row => row.id === id ? { ...row, ...plan } : row));
+      else demoPlan(plan);
+    }, () => toast('穿搭计划已保存')),
+    saveWear: async (log, id) => commit(`/api/wardrobe/wear-logs${id ? '/' + id : ''}`, {
+      method: id ? 'PATCH' : 'POST', body: JSON.stringify(log),
+    }, () => demoWears(id ? wearLogs.map(row => row.id === id ? { ...row, ...log } : row) : [{ ...log, id: uid('wear') }, ...wearLogs]),
+    () => toast(log.confirmed ? '实穿已确认，穿次已更新' : '已保存待确认记录')),
+    removeRecord: async (kind, id) => commit(`/api/wardrobe/${kind === 'plan' ? 'plans' : 'wear-logs'}/${id}`, { method: 'DELETE' }, () => {
+      if (kind === 'plan') setOutfitPlans(current => current.filter(row => row.id !== id));
+      else demoWears(wearLogs.filter(row => row.id !== id));
+    }, () => toast(kind === 'plan' ? '已删除计划' : '已删除记录，穿次已更新')),
     addOutfit: async (input) => {
-      const date = input.date || localDate();
+      const date = input.date;
       const payload = {
         name: input.name.trim(),
         itemIds: input.itemIds,
@@ -752,8 +809,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
           },
           ...current,
         ]);
-        toast('已记录到穿搭集');
-      }, (body) => toast(body.duplicate ? '当天已记录过这套穿搭' : '已记录到穿搭集'));
+        toast('已保存穿搭模板');
+      }, (body) => toast(body.duplicate ? '模板已存在' : '已保存穿搭模板'));
     },
     updateOutfit: async (id, patch) => {
       return commit(`/api/outfits/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
@@ -773,58 +830,29 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         setOutfits((current) => current.map((outfit) => (outfit.id === id ? { ...outfit, favorite: !outfit.favorite } : outfit)));
       });
     },
-    applyOutfit: async (id) => {
-      const outfit = outfits.find((item) => item.id === id);
+    applyOutfit: async (id, date = today) => {
+      const outfit = outfits.find(item => item.id === id);
       if (!outfit) return false;
-      return commit(`/api/outfits/${id}/apply`, { method: 'POST' }, () => {
-        bumpWears(outfit.itemIds);
+      return commit(`/api/outfits/${id}/apply`, { method: 'POST', body: JSON.stringify({ date }) }, () => {
+        demoPlan({ date, itemIds: outfit.itemIds, title: outfit.name });
         setActiveOutfitId(id);
-        toast(`已套用「${outfit.name}」`);
-      }, () => toast(`已套用「${outfit.name}」`));
+      }, () => toast('已加入穿搭计划'));
     },
-    saveSuggestion: async (targetDate?: string) => {
-      if (suggestion.itemIds.length === 0) {
-        toast('先添加单品，再保存穿搭');
-        return false;
-      }
-      const date = targetDate || localDate();
-      const note = weatherOn && weatherLabel ? weatherLabel : '';
-      return commit('/api/outfits', { method: 'POST', body: JSON.stringify({ itemIds: suggestion.itemIds, date, note }) }, () => {
-        const exists = outfits.some((outfit) => outfit.date === date && outfit.itemIds.join() === suggestion.itemIds.join());
-        if (exists) {
-          toast('这套已经在穿搭集里');
-          return;
-        }
-        setOutfits((current) => [
-          { id: uid('o'), name: `今日推荐 ${current.length + 1}`, itemIds: suggestion.itemIds, favorite: false, date, note },
-          ...current,
-        ]);
-        toast('已保存到穿搭集');
-      }, (body) => toast(body.duplicate ? '这套已经在穿搭集里' : '已保存到穿搭集'));
-    },
+    saveSuggestion: async () => value.addOutfit({
+      itemIds: suggestion.itemIds, name: suggestion.title, date: '', favorite: true, allowDuplicate: false,
+    }),
     adoptOutfitSuggestion: async () => {
-      if (outfitAdopted || suggestion.itemIds.length === 0) return false;
-      const rememberSuggestion = () => setAdoptedSuggestion({ index: suggestionIndex, weather: activeWeather, value: suggestion });
-      return commit('/api/wardrobe/suggestion/adopt', { method: 'POST', body: JSON.stringify({ itemIds: suggestion.itemIds }) }, () => {
-        bumpWears(suggestion.itemIds);
-        setOutfitAdopted(true);
-        rememberSuggestion();
-        markTip('outfit');
-        toast('已采纳今日穿搭');
-      }, ({ adopted, snapshot }) => {
-        if (adopted && snapshot.suggestionIndex === suggestionIndex) rememberSuggestion();
-        toast(adopted ? '已采纳今日穿搭' : '此轮穿搭已采纳');
-      });
+      if (outfitAdopted || !suggestion.itemIds.length) return false;
+      const plan = { date: today, title: suggestion.title, itemIds: suggestion.itemIds };
+      return commit('/api/wardrobe/suggestion/adopt', { method: 'POST', body: JSON.stringify(plan) },
+        () => demoPlan(plan), () => toast('已加入今日穿搭计划'));
     },
     refreshSuggestion: async () => {
       return commit('/api/wardrobe/suggestion/refresh', { method: 'POST' }, () => {
         setAvoidSuggestion({ index: suggestionIndex + 1, ids: suggestion.itemIds });
         setSuggestionIndex((index) => index + 1);
-        setAdoptedSuggestion(null);
-        setOutfitAdopted(false);
       }, ({ snapshot }) => {
         setAvoidSuggestion({ index: snapshot.suggestionIndex, ids: suggestion.itemIds });
-        setAdoptedSuggestion(null);
       });
     },
     toggleWeather: async () => {
@@ -832,7 +860,6 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         setWeatherOn((on) => !on);
         setWeatherLabel((label) => (label === '天气未知' ? '22°C 多云' : '天气未知'));
         setSuggestionIndex(0);
-        setOutfitAdopted(false);
       });
     },
     addMeal: async (input, shortcutDraftId) => {
@@ -1416,14 +1443,15 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('行程已删除');
       }, () => toast('行程已删除'));
     },
-    adoptPrep: async (tripId, confirmation) => {
+    adoptPrep: async (tripId, confirmation, outfit) => {
       const trip = trips.find((item) => item.id === tripId);
       if (!trip || trip.prepAdopted) return false;
       return commit(`/api/trips/${tripId}/adopt-prep`, { method: 'POST', body: JSON.stringify({ confirmation }) }, () => {
         setTrips((current) => current.map((item) => (item.id === tripId ? { ...item, prepAdopted: true } : item)));
+        demoPlan({ date: trip.startDate || today, title: outfit.title, itemIds: outfit.itemIds, tripId });
         markTip('prep');
-        toast('已采纳出行穿搭');
-      }, () => toast('已采纳出行穿搭'));
+        toast('已采纳出行准备包');
+      }, () => toast('已采纳出行准备包'));
     },
     addExpense: async (input) => {
       return commit('/api/expenses', { method: 'POST', body: JSON.stringify(input) }, () => {
@@ -1544,11 +1572,13 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     },
     adoptActions: async (actions, key, arrangementId) => {
       const ok = await commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key, actions, arrangementId }) }, () => {
+        for (const action of actions) {
+          const row = action as Partial<OutfitPlan> & { type?: string };
+          if (row?.type === 'adopt_outfit' && Array.isArray(row.itemIds)) {
+            demoPlan({ date: row.date ?? today, title: row.title || 'AI 穿搭', itemIds: row.itemIds });
+          }
+        }
         if (key === 'cross') {
-          setItems((current) => current.map((item) => (['w1', 'w2', 'w3'].includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
-          setSuggestionIndex(1);
-          setWeatherOn(true);
-          setOutfitAdopted(true);
           markTip('cross');
           toast('已按衣食住行支记下：风衣、清淡午餐、北京行李和差旅账。家居动作请单独确认');
         }
@@ -1599,14 +1629,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('已把滤芯更换记进待办');
       }, () => toast('已把滤芯更换记进待办'));
     },
-    executeCrossPlan: async () => {
-      if (adoptedTips.includes('cross')) return false;
-      return commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key: 'cross' }) }, () => {
-        setItems((current) => current.map((item) => (['w1', 'w2', 'w3'].includes(item.id) ? { ...item, wears: item.wears + 1 } : item)));
-        setSuggestionIndex(1);
-        setWeatherOn(true);
-        setOutfitAdopted(true);
-        markTip('outfit');
+    executeCrossPlan: async (date = today) => {
+      return commit('/api/agent/adopt', { method: 'POST', body: JSON.stringify({ key: 'cross', date }) }, () => {
+        demoPlan({ date, title: 'AI 穿搭', itemIds: ['w1', 'w2', 'w3'] });
         setMeals((current) => (
           current.some((meal) => meal.name === '鸡胸温蔬藜麦')
             ? current

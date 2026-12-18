@@ -247,3 +247,13 @@ test('V2 voice commands orchestrate 衣/食/住/行/支 and XiaoAI HA TTS with e
   });
   assert.equal(echo.body.route, 'echo_ignored');
 });
+
+test('spoken adoption saves the requested day once without counting a wear', async () => {
+  const before = await db.wardrobeItem.findMany();
+  const request = { method: 'POST', body: JSON.stringify({ utterance: '采纳 2027-03-08 的穿搭', source: 'simulator' }) };
+  const reply = await apiJson('/api/voice/ingress', request);
+  assert.match(reply.body.replyText, /2027-03-08穿搭计划/);
+  await apiJson('/api/voice/ingress', request);
+  assert.equal(await db.outfitPlan.count({ where: { date: '2027-03-08', source: 'voice' } }), 1);
+  assert.deepEqual(await db.wardrobeItem.findMany(), before);
+});

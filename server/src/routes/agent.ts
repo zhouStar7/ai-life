@@ -9,7 +9,7 @@ import { buildContext } from '../agent/context.js';
 import { planFromModel, planIsUsable } from '../agent/planner.js';
 import { buildArrangeMessages } from '../agent/prompt.js';
 import { routeIntent } from '../agent/router.js';
-import { localDate } from '../localDate.js';
+import { isLocalDate, localDate } from '../localDate.js';
 import { currentMemberId } from '../requestContext.js';
 
 export function registerAgent(app: Hono, db: PrismaClient, demo = false) {
@@ -57,7 +57,8 @@ export function registerAgent(app: Hono, db: PrismaClient, demo = false) {
     const actions = body.actions === undefined
       ? demo && key === 'cross' ? crossActions() : undefined
       : parseActions(body.actions);
-    const result = await adopt(db, key, actions, demo);
+    if (body.date !== undefined && !isLocalDate(body.date)) return c.json({ error: 'invalid' }, 400);
+    const result = await adopt(db, key, actions, demo, body.date);
     if (result.results.some((item) => item.status === 'done')) {
       await markArrangementAdopted(db, currentMemberId(), arrangementId);
     }

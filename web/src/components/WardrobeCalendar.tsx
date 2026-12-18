@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { samePieces } from '../../../shared/wardrobe';
 import { colorHex } from '../format';
 import { isLocalDate, useLocalDate } from '../localDate';
 import { useStore } from '../store';
@@ -163,6 +164,14 @@ function MiniItemThumb({ item }: { item: WardrobeItem }) {
   );
 }
 
+type CalendarLook = Outfit & { kind?: 'plan' | 'wear'; confirmed?: boolean; occasion?: string };
+
+function lookLabel(look: CalendarLook) {
+  if (look.kind === 'plan') return '计划';
+  if (look.kind === 'wear') return look.confirmed ? '实穿' : '待确认';
+  return look.date ? '历史' : '模板';
+}
+
 function OutfitModal({
   mode,
   initialDate,
@@ -172,31 +181,38 @@ function OutfitModal({
 }: {
   mode: 'create' | 'edit';
   initialDate: string;
-  outfit?: Outfit;
+  outfit?: CalendarLook;
   onClose: () => void;
   onSaved: (date: string) => void;
 }) {
   const store = useStore();
-  const [date, setDate] = useState(outfit?.date || initialDate);
-  const [name, setName] = useState(outfit?.name ?? '');
+  const [date, setDate] = useState(outfit?.date ?? initialDate);
+  const today = useLocalDate();
+  const [kind, setKind] = useState(outfit?.kind ?? (mode === 'edit' ? 'legacy' : initialDate > today ? 'plan' : 'wear'));
+  const [confirmed, setConfirmed] = useState(outfit?.confirmed ?? true);
+  const template = kind === 'legacy' && !date;
+  const editingId = mode === 'edit' ? outfit?.id : undefined;
+  const [name, setName] = useState(outfit?.kind === 'wear' ? outfit.occasion ?? '' : outfit?.name ?? '');
   const [note, setNote] = useState(outfit?.note ?? '');
   const [photo, setPhoto] = useState(outfit?.photo ?? '');
   const [favorite, setFavorite] = useState(outfit?.favorite ?? false);
-  const [itemIds, setItemIds] = useState<string[]>(() => (
-    outfit ? outfit.itemIds.filter((id) => store.items.some((item) => item.id === id)) : []
-  ));
+  const choices = useMemo(() => [
+    ...store.items, ...store.archivedItems.filter(item => mode === 'edit' && outfit?.itemIds.includes(item.id)),
+  ], [store.items, store.archivedItems, mode, outfit]);
+  const [itemIds, setItemIds] = useState(() => outfit?.itemIds.filter(id => choices.some(item => item.id === id)) ?? []);
   const [filter, setFilter] = useState<'全部' | WardrobeCategory>('全部');
   const [readingPhoto, setReadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const visibleItems = useMemo(
-    () => (filter === '全部' ? store.items : store.items.filter((item) => item.category === filter)),
-    [filter, store.items],
+    () => (filter === '全部' ? choices : choices.filter((item) => item.category === filter)),
+    [filter, choices],
   );
 
   const busy = readingPhoto || store.saving;
-  const canSubmit = !busy && (itemIds.length > 0 || Boolean(photo));
+  const futureWear = kind === 'wear' && confirmed && date > today;
+  const canSubmit = !busy && !futureWear && (itemIds.length > 0 || (kind !== 'plan' && Boolean(photo)));
 
   function toggleItem(id: string) {
     setItemIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
@@ -219,26 +235,15 @@ function OutfitModal({
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
-    const defaultName = date ? `${formatShortDate(date)}穿搭` : '每日穿搭';
-    const finalName = name.trim() || defaultName;
-    const ok = mode === 'edit' && outfit
-      ? await store.updateOutfit(outfit.id, {
-        name: finalName,
-        date,
-        itemIds,
-        photo,
-        note: note.trim(),
-        favorite,
-      })
-      : await store.addOutfit({
-        name: finalName,
-        date,
-        itemIds,
-        photo,
-        note: note.trim(),
-        favorite,
-        allowDuplicate: true,
-      });
+    const finalName = name.trim() || (template ? '穿搭模板' : `${formatShortDate(date)}穿搭`);
+    let ok = false;
+    if (kind === 'plan') {
+      ok = await store.savePlan({ date, itemIds, title: finalName, occasion: note.trim() }, editingId);
+    } else if (kind === 'wear') {
+      ok = await store.saveWear({ date, itemIds, photo, confirmed, occasion: name.trim(), note: note.trim() }, editingId);
+    } else if (editingId) {
+      ok = await store.updateOutfit(editingId, { name: finalName, date, itemIds, photo, note: note.trim(), favorite });
+    }
     if (ok) {
       onSaved(date);
       onClose();
@@ -246,20 +251,26 @@ function OutfitModal({
   }
 
   return (
-    <Modal title={mode === 'edit' ? '编辑每日穿搭' : '记录每日穿搭'} onClose={onClose}>
+    <Modal title={mode === 'edit' && outfit ? `编辑${lookLabel(outfit)}穿搭` : '记录穿搭'} onClose={onClose}>
       <form className="outfit-form" onSubmit={(event) => void handleSubmit(event)}>
+        {mode === 'create' && !outfit && (
+          <div className="wardrobe-facets" role="group" aria-label="记录类型">
+            <button type="button" aria-pressed={kind === 'wear'} onClick={() => setKind('wear')}>实穿记录</button>
+            <button type="button" aria-pressed={kind === 'plan'} onClick={() => setKind('plan')}>穿搭计划</button>
+          </div>
+        )}
         <div className="form-grid">
-          <Field label="穿搭日期">
+          {!template && <Field label="穿搭日期">
             <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
-          </Field>
-          <Field label="穿搭名称">
+          </Field>}
+          <Field label={kind === 'wear' ? '场合（选填）' : '穿搭名称'}>
             <input
               value={name}
-              placeholder={date ? `${formatShortDate(date)}穿搭` : '例如 通勤简约'}
+              placeholder={kind === 'wear' ? '例如 通勤' : '例如 通勤简约'}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
-          <Field label="天气 / 场合备注（选填）" wide>
+          <Field label={kind === 'wear' ? '备注（选填）' : '天气 / 场合备注（选填）'} wide>
             <input
               value={note}
               placeholder="例如 20°C 晴 · 见客户 / 周末逛展"
@@ -268,7 +279,7 @@ function OutfitModal({
           </Field>
         </div>
 
-        <div className="outfit-form-section">
+        {kind !== 'plan' && <div className="outfit-form-section">
           <div className="outfit-form-section-head">
             <span>穿搭配图（OOTD 照片）</span>
             <div className="row-actions">
@@ -302,7 +313,7 @@ function OutfitModal({
           ) : (
             <p className="wardrobe-meta">未上传穿搭照时，日历会自动用下方所选单品生成拼图。</p>
           )}
-        </div>
+        </div>}
 
         <div className="outfit-form-section">
           <div className="outfit-form-section-head">
@@ -320,8 +331,8 @@ function OutfitModal({
               ))}
             </div>
           </div>
-          {store.items.length === 0 ? (
-            <p className="wardrobe-meta">衣橱里还没有单品，可以直接上传穿搭照保存。</p>
+          {choices.length === 0 ? (
+            <p className="wardrobe-meta">{kind === 'plan' ? '请先添加单品。' : '衣橱里还没有单品，可以直接上传穿搭照保存。'}</p>
           ) : visibleItems.length === 0 ? (
             <p className="wardrobe-meta">这个分类下暂无单品。</p>
           ) : (
@@ -339,7 +350,7 @@ function OutfitModal({
                     <MiniItemThumb item={item} />
                     <span className="outfit-picker-text">
                       <strong>{item.name}</strong>
-                      <span>{item.category} · {item.color}</span>
+                      <span>{item.category} · {item.color}{item.status === 'archived' && ' · 已归档'}</span>
                     </span>
                     <span className="outfit-picker-check" aria-hidden="true">
                       {picked && <Icon name="check" />}
@@ -351,19 +362,25 @@ function OutfitModal({
           )}
         </div>
 
-        <label className="outfit-favorite-check">
+        {kind === 'wear' && <label className="outfit-favorite-check">
+          <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+          <span>确认当天穿过所选单品，同日同件只计一次</span>
+        </label>}
+        {kind === 'plan' && <p className="wardrobe-meta">计划仅用于安排穿搭，确认实穿后才会计次。</p>}
+        {kind === 'legacy' && !template && <label className="outfit-favorite-check">
           <input type="checkbox" checked={favorite} onChange={(event) => setFavorite(event.target.checked)} />
           <span>加入精选收藏</span>
-        </label>
+        </label>}
 
-        {!canSubmit && !busy && (
-          <p className="wardrobe-meta">请至少上传一张穿搭配图，或选择一件搭配单品。</p>
+        {futureWear && <p className="wardrobe-meta">未来日期请先保存计划或待确认记录。</p>}
+        {!canSubmit && !busy && !futureWear && (
+          <p className="wardrobe-meta">{kind === 'plan' ? '请选择至少一件单品。' : '请至少上传一张穿搭配图，或选择一件搭配单品。'}</p>
         )}
 
         <div className="modal-actions">
           <button type="button" className="btn-ghost" onClick={onClose}>取消</button>
           <button type="submit" className="btn" disabled={!canSubmit}>
-            {mode === 'edit' ? '保存修改' : '保存到日历'}
+            {kind === 'wear' ? (confirmed ? '确认实穿' : '保存待确认') : kind === 'plan' ? '保存计划' : '保存修改'}
           </button>
         </div>
       </form>
@@ -373,14 +390,10 @@ function OutfitModal({
 
 export function WardrobeCalendar({
   onOpenItem,
-  alreadySavedToday,
-  suggestedCount,
   selectedDate,
   onSelectDate,
 }: {
   onOpenItem: (itemId: string) => void;
-  alreadySavedToday: boolean;
-  suggestedCount: number;
   selectedDate: string;
   onSelectDate: (date: string) => void;
 }) {
@@ -389,30 +402,34 @@ export function WardrobeCalendar({
   const [browsedMonth, setBrowsedMonth] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'calendar' | 'favorites'>('calendar');
   const [focusedOutfitId, setFocusedOutfitId] = useState<string | null>(null);
-  const [editor, setEditor] = useState<{ mode: 'create'; date: string } | { mode: 'edit'; outfit: Outfit } | null>(null);
-  const [deleting, setDeleting] = useState<Outfit | null>(null);
+  const [editor, setEditor] = useState<{ mode: 'create'; date: string; outfit?: CalendarLook } | { mode: 'edit'; outfit: CalendarLook } | null>(null);
+  const [deleting, setDeleting] = useState<CalendarLook | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const quickPhotoRef = useRef<HTMLInputElement>(null);
 
   const viewMonth = browsedMonth ?? selectedDate.slice(0, 7);
 
-  const itemsById = useMemo(() => new Map(store.items.map((item) => [item.id, item])), [store.items]);
+  const itemsById = useMemo(() => new Map([...store.items, ...store.archivedItems].map((item) => [item.id, item])), [store.items, store.archivedItems]);
 
-  const { outfitsByDate, undatedOutfits } = useMemo(() => {
-    const byDate = new Map<string, Outfit[]>();
-    const undated: Outfit[] = [];
-    for (const outfit of store.outfits) {
-      if (isLocalDate(outfit.date)) {
-        const list = byDate.get(outfit.date);
-        if (list) list.push(outfit);
-        else byDate.set(outfit.date, [outfit]);
-      } else {
-        undated.push(outfit);
-      }
+  const looks = useMemo<CalendarLook[]>(() => [
+    ...store.wearLogs.map(log => ({
+      ...log, kind: 'wear' as const, name: log.occasion || `${formatShortDate(log.date)}穿搭`, favorite: false,
+    })),
+    ...store.outfitPlans.map(plan => ({
+      ...plan, kind: 'plan' as const, name: plan.title || '穿搭计划', note: plan.occasion, favorite: false,
+    })),
+    ...store.outfits.filter(row => isLocalDate(row.date)),
+  ], [store.outfits, store.outfitPlans, store.wearLogs]);
+
+  const outfitsByDate = useMemo(() => {
+    const byDate = new Map<string, CalendarLook[]>();
+    for (const row of looks) {
+      if (!byDate.has(row.date)) byDate.set(row.date, []);
+      byDate.get(row.date)!.push(row);
     }
-    return { outfitsByDate: byDate, undatedOutfits: undated };
-  }, [store.outfits]);
+    return byDate;
+  }, [looks]);
 
   const cells = useMemo(() => buildMonthCells(viewMonth), [viewMonth]);
 
@@ -432,19 +449,19 @@ export function WardrobeCalendar({
       return found ? [found] : [];
     })
     : [];
-  const activeMissing = activeOutfit ? activeOutfit.itemIds.length - activeItems.length : 0;
+  const reusable = (row: Outfit) => row.itemIds.length > 0 && row.itemIds.every(id => itemsById.has(id) && itemsById.get(id)?.status !== 'archived');
+  const savedTemplate = activeOutfit && store.outfits.find(row => !row.date && samePieces(row.itemIds, activeOutfit.itemIds));
 
   const favoriteOutfits = useMemo(
-    () => store.outfits.filter((outfit) => outfit.favorite),
+    () => store.outfits.filter((outfit) => outfit.favorite || !outfit.date),
     [store.outfits],
   );
 
   const recentOutfits = useMemo(() => (
-    [...store.outfits]
-      .filter((outfit) => isLocalDate(outfit.date))
+    [...looks]
       .sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.date.localeCompare(a.date))
       .slice(0, 4)
-  ), [store.outfits]);
+  ), [looks]);
 
   function selectDate(date: string, outfitId?: string) {
     onSelectDate(date);
@@ -463,7 +480,10 @@ export function WardrobeCalendar({
     setPhotoError('');
     try {
       const photo = await coverFromFile(file);
-      await store.updateOutfit(activeOutfit.id, { photo });
+      if (activeOutfit.kind === 'wear') {
+        const log = store.wearLogs.find(row => row.id === activeOutfit.id);
+        if (log) await store.saveWear({ ...log, photo }, log.id);
+      } else await store.updateOutfit(activeOutfit.id, { photo });
     } catch {
       setPhotoError('配图读取失败，请重新选择 JPG、PNG 或 WebP 图片。');
     } finally {
@@ -474,7 +494,7 @@ export function WardrobeCalendar({
 
   async function confirmDelete() {
     if (!deleting) return;
-    const ok = await store.removeOutfit(deleting.id);
+    const ok = deleting.kind ? await store.removeRecord(deleting.kind, deleting.id) : await store.removeOutfit(deleting.id);
     if (ok) setDeleting(null);
   }
 
@@ -485,12 +505,12 @@ export function WardrobeCalendar({
       <header className="outfit-cal-head">
         <div className="outfit-cal-title">
           <div className="outfit-cal-title-row">
-            <h2 id="wardrobe-saved" tabIndex={-1}>穿搭集</h2>
+            <h2 id="wardrobe-saved" tabIndex={-1}>穿搭日历</h2>
             <span className="wardrobe-meta">
-              本月 {monthRecordedDays} 天穿搭 · 共 {store.outfits.length} 套
+              本月 {monthRecordedDays} 天穿搭 · 共 {looks.length} 条
             </span>
           </div>
-          <p className="outfit-cal-sub">按日历配图回顾每日穿搭，点击任意日期查看或上传 OOTD 照片。</p>
+          <p className="outfit-cal-sub">计划和收藏不计穿次。确认实穿后，同一天每件单品只计一次。</p>
         </div>
         <div className="outfit-cal-controls">
           <div className="wardrobe-facets" role="group" aria-label="穿搭集视图">
@@ -498,7 +518,7 @@ export function WardrobeCalendar({
               日历
             </button>
             <button type="button" aria-pressed={viewMode === 'favorites'} onClick={() => setViewMode('favorites')}>
-              收藏{favoriteOutfits.length > 0 ? ` ${favoriteOutfits.length}` : ''}
+              收藏与模板{favoriteOutfits.length > 0 ? ` ${favoriteOutfits.length}` : ''}
             </button>
           </div>
           {viewMode === 'calendar' && (
@@ -557,7 +577,7 @@ export function WardrobeCalendar({
                 const isSelected = cell.date === selectedDate;
                 const hasFavorite = list.some((row) => row.favorite);
                 const cellLabel = primary
-                  ? `${cell.date}，${primary.name}${list.length > 1 ? ` 等 ${list.length} 套穿搭` : ''}`
+                  ? `${cell.date}，${lookLabel(primary)} · ${primary.name}${list.length > 1 ? ` 等 ${list.length} 套穿搭` : ''}`
                   : `${cell.date}，未记录穿搭`;
 
                 return (
@@ -586,7 +606,7 @@ export function WardrobeCalendar({
                             {list.length > 1 && <span className="outfit-day-count">+{list.length - 1}</span>}
                           </span>
                         </span>
-                        <span className="outfit-day-caption">{primary.name}</span>
+                        <span className="outfit-day-caption">{lookLabel(primary)} · {primary.name}</span>
                       </>
                     ) : (
                       <>
@@ -636,7 +656,7 @@ export function WardrobeCalendar({
                     aria-selected={activeOutfit?.id === row.id}
                     onClick={() => setFocusedOutfitId(row.id)}
                   >
-                    {row.name}
+                    {lookLabel(row)} · {row.name}
                   </button>
                 ))}
               </div>
@@ -646,6 +666,7 @@ export function WardrobeCalendar({
               <div className="outfit-day-detail">
                 <div className="outfit-hero-wrap">
                   <OutfitVisual outfit={activeOutfit} items={activeItems} variant="hero" />
+                  {activeOutfit.kind !== 'plan' && <>
                   <input
                     ref={quickPhotoRef}
                     hidden
@@ -662,11 +683,13 @@ export function WardrobeCalendar({
                     <Icon name="camera" />
                     {uploadingPhoto ? '上传中…' : activeOutfit.photo ? '更换配图' : '上传穿搭照'}
                   </button>
+                  </>}
                 </div>
                 {photoError && <p className="entry-error" role="alert">{photoError}</p>}
 
                 <div className="outfit-detail-copy">
                   <div className="outfit-detail-title">
+                    <span className="wardrobe-source">{lookLabel(activeOutfit)}</span>
                     <h3>{activeOutfit.name}</h3>
                     {store.activeOutfitId === activeOutfit.id && <span className="wardrobe-source">最近套用</span>}
                   </div>
@@ -674,25 +697,28 @@ export function WardrobeCalendar({
                 </div>
 
                 <div className="outfit-detail-actions">
-                  <button
-                    type="button"
-                    className="wardrobe-icon-button wardrobe-favorite"
-                    aria-label={`收藏 ${activeOutfit.name}`}
-                    aria-pressed={activeOutfit.favorite}
-                    disabled={store.saving}
-                    onClick={() => store.toggleFavorite(activeOutfit.id)}
-                  >
-                    <Icon name="star" />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost small"
-                    aria-label={`套用 ${activeOutfit.name}`}
-                    disabled={store.saving || activeItems.length === 0}
-                    onClick={() => store.applyOutfit(activeOutfit.id)}
-                  >
-                    套用
-                  </button>
+                  {activeOutfit.kind === 'plan' && selectedDate <= today && (
+                    <button type="button" className="btn small" disabled={store.saving || !reusable(activeOutfit)}
+                      onClick={() => setEditor({ mode: 'create', date: selectedDate, outfit: {
+                        ...activeOutfit, kind: 'wear', confirmed: true, occasion: activeOutfit.occasion, note: '',
+                      } })}>记实穿</button>
+                  )}
+                  {activeOutfit.kind ? (
+                    <button type="button" className="btn-ghost small" disabled={store.saving || !reusable(activeOutfit) || !!savedTemplate}
+                      onClick={() => store.addOutfit({ name: activeOutfit.name, date: '', itemIds: activeOutfit.itemIds, favorite: true, allowDuplicate: false })}>
+                      {savedTemplate ? '已存模板' : '存为模板'}
+                    </button>
+                  ) : (
+                    <button type="button" className="wardrobe-icon-button wardrobe-favorite"
+                      aria-label={`收藏 ${activeOutfit.name}`} aria-pressed={activeOutfit.favorite} disabled={store.saving}
+                      onClick={() => store.toggleFavorite(activeOutfit.id)}><Icon name="star" /></button>
+                  )}
+                  {(!activeOutfit.kind || activeOutfit.date !== today) && (
+                    <button type="button" className="btn-ghost small" disabled={store.saving || !reusable(activeOutfit)}
+                      onClick={() => activeOutfit.kind
+                        ? store.savePlan({ date: today, itemIds: activeOutfit.itemIds, title: activeOutfit.name })
+                        : store.applyOutfit(activeOutfit.id)}>加入今日计划</button>
+                  )}
                   <button
                     type="button"
                     className="btn-ghost small"
@@ -731,19 +757,17 @@ export function WardrobeCalendar({
                             <MiniItemThumb item={item} />
                             <span className="outfit-piece-meta">
                               <strong>{item.name}</strong>
-                              <span>{item.category} · {item.color}</span>
+                              <span>{item.category} · {item.color}{item.status === 'archived' && ' · 已归档'}</span>
                             </span>
                           </button>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="wardrobe-meta">
-                      {activeMissing > 0 ? '原搭配单品已从衣橱移除' : '仅记录了穿搭配图，可点击编辑关联单品。'}
-                    </p>
+                    <p className="wardrobe-meta">仅记录了穿搭配图，可点击编辑关联单品。</p>
                   )}
-                  {activeMissing > 0 && activeItems.length > 0 && (
-                    <p className="wardrobe-meta">{activeMissing} 件单品已移除</p>
+                  {activeItems.some(item => item.status === 'archived') && (
+                    <p className="wardrobe-meta">恢复已归档单品后可再次套用。</p>
                   )}
                 </div>
               </div>
@@ -752,7 +776,7 @@ export function WardrobeCalendar({
                 <div className="outfit-day-empty-box">
                   <span className="outfit-day-empty-icon" aria-hidden="true"><Icon name="calendar" /></span>
                   <strong>{formatShortDate(selectedDate)}还没有记录穿搭</strong>
-                  <p>拍一张每日 OOTD，或从衣橱挑几件单品记录这一天的搭配。</p>
+                  <p>可以提前安排穿搭，也可以补记当天实际穿过的单品。</p>
                   <div className="outfit-day-empty-actions">
                     <button
                       type="button"
@@ -762,14 +786,14 @@ export function WardrobeCalendar({
                     >
                       <Icon name="plus" />记录这天穿搭
                     </button>
-                    {selectedDate === today && suggestedCount > 0 && !alreadySavedToday && (
+                    {selectedDate === today && store.suggestion.itemIds.length > 0 && !store.outfitAdopted && (
                       <button
                         type="button"
                         className="btn-ghost small"
                         disabled={store.saving}
-                        onClick={() => store.saveSuggestion(today)}
+                        onClick={() => store.adoptOutfitSuggestion()}
                       >
-                        保存今日推荐
+                        推荐加入计划
                       </button>
                     )}
                   </div>
@@ -795,7 +819,7 @@ export function WardrobeCalendar({
                                 <OutfitVisual outfit={row} items={rowItems} variant="cell" />
                               </span>
                               <span className="outfit-recent-info">
-                                <strong>{row.name}</strong>
+                                <strong>{lookLabel(row)} · {row.name}</strong>
                                 <span>{formatShortDate(row.date)} · {rowItems.length ? `${rowItems.length} 件单品` : '穿搭照片'}</span>
                               </span>
                               {row.favorite && <span className="outfit-recent-star" aria-hidden="true"><Icon name="star" /></span>}
@@ -823,12 +847,13 @@ export function WardrobeCalendar({
                   type="button"
                   className="outfit-gallery-cover"
                   onClick={() => {
-                    if (isLocalDate(outfit.date)) selectDate(outfit.date, outfit.id);
+                    if (!outfit.date) return setEditor({ mode: 'edit', outfit });
+                    selectDate(outfit.date, outfit.id);
                     setViewMode('calendar');
                   }}
                 >
                   <OutfitVisual outfit={outfit} items={items} variant="card" />
-                  <span className="outfit-gallery-date">{formatShortDate(outfit.date)}</span>
+                  <span className="outfit-gallery-date">{outfit.date ? formatShortDate(outfit.date) : '模板'}</span>
                 </button>
                 <div className="outfit-gallery-body">
                   <div className="outfit-gallery-head">
@@ -839,25 +864,17 @@ export function WardrobeCalendar({
                     {items.map((item) => item.name).join(' · ') || (outfit.photo ? '穿搭配图' : '没有可套用的单品')}
                   </p>
                   <div className="outfit-gallery-actions">
-                    <button
-                      type="button"
-                      className="wardrobe-icon-button wardrobe-favorite"
-                      aria-label={`收藏 ${outfit.name}`}
-                      aria-pressed={outfit.favorite}
-                      disabled={store.saving}
-                      onClick={() => store.toggleFavorite(outfit.id)}
-                    >
-                      <Icon name="star" />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost small"
-                      aria-label={`套用 ${outfit.name}`}
-                      disabled={store.saving || items.length === 0}
-                      onClick={() => store.applyOutfit(outfit.id)}
-                    >
-                      套用
-                    </button>
+                    {outfit.date ? (
+                      <button type="button" className="wardrobe-icon-button wardrobe-favorite" aria-label={`取消收藏 ${outfit.name}`}
+                        aria-pressed={outfit.favorite} disabled={store.saving} onClick={() => store.toggleFavorite(outfit.id)}>
+                        <Icon name="star" />
+                      </button>
+                    ) : (
+                      <button type="button" className="wardrobe-icon-button" aria-label={`删除模板 ${outfit.name}`}
+                        disabled={store.saving} onClick={() => setDeleting(outfit)}><Icon name="trash" /></button>
+                    )}
+                    <button type="button" className="btn-ghost small" disabled={store.saving || !reusable(outfit)}
+                      onClick={() => store.applyOutfit(outfit.id)}>加入今日计划</button>
                   </div>
                 </div>
               </article>
@@ -867,68 +884,28 @@ export function WardrobeCalendar({
       ) : (
         <Empty
           title="还没有收藏的穿搭"
-          desc="在日历里选中喜欢的每日穿搭并点亮星标，就会集中展示在这里。"
+          desc="可以收藏今日推荐，也可以从日历里将搭配存为模板。"
           action={<button type="button" className="btn-ghost" onClick={() => setViewMode('calendar')}>返回日历</button>}
         />
-      )}
-
-      {undatedOutfits.length > 0 && (
-        <div className="outfit-undated">
-          <div className="outfit-undated-head">
-            <strong>未标记日期的穿搭</strong>
-            <span className="wardrobe-meta">{undatedOutfits.length} 套 · 点击编辑可归档到日历</span>
-          </div>
-          <ul className="wardrobe-saved-list">
-            {undatedOutfits.map((outfit) => {
-              const names = outfit.itemIds.flatMap((id) => {
-                const item = itemsById.get(id);
-                return item ? [item.name] : [];
-              });
-              return (
-                <li key={outfit.id} className="wardrobe-saved-row">
-                  <div>
-                    <strong>{outfit.name}</strong>
-                    {store.activeOutfitId === outfit.id && <span className="wardrobe-source">最近套用</span>}
-                    <p className="wardrobe-meta">{names.join(' · ') || '没有可套用的单品'}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-ghost small"
-                    onClick={() => setEditor({ mode: 'edit', outfit })}
-                  >
-                    设日期
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost small"
-                    aria-label={`套用 ${outfit.name}`}
-                    disabled={store.saving || names.length === 0}
-                    onClick={() => store.applyOutfit(outfit.id)}
-                  >
-                    套用
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
       )}
 
       {editor && (
         <OutfitModal
           mode={editor.mode}
           initialDate={editor.mode === 'create' ? editor.date : editor.outfit.date || selectedDate}
-          outfit={editor.mode === 'edit' ? editor.outfit : undefined}
+          outfit={editor.outfit}
           onClose={() => setEditor(null)}
           onSaved={(savedDate) => {
-            if (isLocalDate(savedDate)) selectDate(savedDate);
+            if (!isLocalDate(savedDate)) return;
+            setViewMode('calendar');
+            selectDate(savedDate, editor.mode === 'edit' ? editor.outfit.id : undefined);
           }}
         />
       )}
 
       {deleting && (
-        <Modal title="删除穿搭记录" onClose={() => setDeleting(null)}>
-          <p>确认删除「{deleting.name}」这条穿搭记录？衣橱里的单品本身不会被删除。</p>
+        <Modal title={`删除${lookLabel(deleting)}`} onClose={() => setDeleting(null)}>
+          <p>确认删除「{deleting.name}」？{deleting.kind === 'wear' ? '相关单品的实穿次数将重新计算。' : '衣橱里的单品会保留。'}</p>
           <div className="modal-actions">
             <button type="button" className="btn-ghost" onClick={() => setDeleting(null)}>取消</button>
             <button type="button" className="btn danger" onClick={() => void confirmDelete()}>确认删除</button>

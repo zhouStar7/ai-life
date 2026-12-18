@@ -34,6 +34,7 @@ export async function buildContext(db: PrismaClient) {
     weatherOn: snap.weatherOn,
     weatherLabel: snap.weatherLabel,
     weatherCity: snap.weatherCity,
+    outfitPlans: snap.outfitPlans.filter(plan => plan.date === today).map(({ title, itemIds }) => ({ title, itemIds })),
     items: snap.items.map((item) => ({ id: item.id, name: item.name, category: item.category, color: item.color, occasion: item.occasion, wears: item.wears })),
     meals: meals.map((meal) => ({ slot: meal.slot, name: meal.name, kcal: meal.kcal, protein: meal.protein })),
     recipes: [...snap.recipes]
@@ -83,7 +84,8 @@ export function contextText(summary: Awaited<ReturnType<typeof buildContext>>) {
     : '空';
   return [
     `天气：${weather}`,
-    `衣橱：${summary.items.map((item) => `${item.id} ${item.name}/${item.color}/${item.occasion}/穿过${item.wears}`).join('；') || '空'}`,
+    `衣橱：${summary.items.map((item) => `${item.id} ${item.name}/${item.color}/${item.occasion}/确认实穿${item.wears}次`).join('；') || '空'}`,
+    `今日穿搭计划（未计入实穿）：${summary.outfitPlans.map(plan => `${plan.title} [${plan.itemIds.join(',')}]`).join('；') || '暂无'}`,
     `今日饮食：${eaten}`,
     `冰箱库存：${pantryText}`,
     `食谱：${summary.recipes.map((recipe) => `${recipe.name} ${recipe.kcal}kcal/${recipe.protein}g`).join('；') || '无'}`,

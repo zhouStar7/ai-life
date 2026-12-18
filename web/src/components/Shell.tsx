@@ -1,7 +1,8 @@
 import { SCENES, type SceneName } from '../types';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useLocalDate } from '../localDate';
+import { outfitTargetDate, samePieces } from '../../../shared/wardrobe';
+import { isLocalDate, useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { useStore } from '../store';
@@ -175,7 +176,7 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const [planError, setPlanError] = useState('');
-  const [plan, setPlan] = useState<{ id?: string; title: string; lines: string[]; href: string; label: string; actions?: unknown[]; key?: string } | null>(null);
+  const [plan, setPlan] = useState<{ id?: string; title: string; lines: string[]; href: string; label: string; actions?: unknown[]; key?: string; outfitDate?: string } | null>(null);
   const [history, setHistory] = useState<ArrangementRecord[]>([]);
   const today = useLocalDate();
   useEffect(() => {
@@ -227,12 +228,21 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
   }
 
   function localPlan(value: string) {
+    const date = outfitTargetDate(value, today);
+    const plans = store.outfitPlans.filter(plan => plan.date === date);
+    const names = new Map([...store.items, ...store.archivedItems].map(item => [item.id, item.name]));
+    const planLines = plans.map((plan, index) => `计划 ${index + 1} · ${plan.itemIds.map(id => names.get(id)).join('、')}`);
     const liveAlerts = store.alerts.filter((alert) => !alert.handled && alert.id.startsWith('ha-'));
     const filterTitle = store.home.connected
       ? (liveAlerts.length > 0 ? liveAlerts.map((alert) => alert.title).slice(0, 3).join('、') : '家里没有待处理的提醒')
       : (store.alerts.find((alert) => alert.id === 'a-filter')?.title ?? '净水器滤芯该换了');
     if (/穿|衣|搭配/.test(value) && !/下雨|降温|交流会|出差/.test(value)) {
-      setPlan({ title: '穿搭可以这么定', lines: [store.suggestion.title, store.suggestion.reason], href: '/wardrobe', label: '去衣橱采纳' });
+      if (!isLocalDate(date)) return setPlanError('请确认穿搭计划的日期。');
+      setPlan({
+        title: `${date === today ? '今日' : date}穿搭计划`, lines: [...planLines, `推荐 · ${store.suggestion.title}`, '采纳只加入计划，实穿请在衣橱确认。'],
+        href: '/wardrobe', key: 'outfit', label: plans.some(plan => samePieces(plan.itemIds, store.suggestion.itemIds)) || !store.suggestion.itemIds.length ? '查看衣橱' : '采纳',
+        actions: [{ type: 'adopt_outfit', itemIds: store.suggestion.itemIds, date, title: store.suggestion.title }],
+      });
       return;
     }
     if (/吃|餐|食|热量|蛋白/.test(value)) {
@@ -254,7 +264,8 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
           '支：记一笔差旅 ¥2,400，归到「行」。',
         ],
         href: '/',
-        label: store.adoptedTips.includes('cross') ? '已采纳' : '一键采纳',
+        outfitDate: date,
+        label: store.adoptedTips.includes('cross') && plans.some(plan => samePieces(plan.itemIds, ['w1', 'w2', 'w3'])) ? '已采纳' : '一键采纳',
       });
       return;
     }
@@ -268,7 +279,7 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
     }
     setPlan({
       title: '今天可以这样安排',
-      lines: [`穿搭：${store.suggestion.title}`, mealPick ? `饮食：热量还剩 ${kcalGap} kcal，蛋白质还差 ${proteinGap} g，可以加一份${mealPick.name}。` : '饮食：热量和蛋白质已达标', `家居：${store.home.connected ? filterTitle : '滤芯该换了'}`, '出行：北京差旅行李还没勾完'],
+      lines: [...(planLines.length ? planLines : [`穿搭：${store.suggestion.title}`]), mealPick ? `饮食：热量还剩 ${kcalGap} kcal，蛋白质还差 ${proteinGap} g，可以加一份${mealPick.name}。` : '饮食：热量和蛋白质已达标', `家居：${store.home.connected ? filterTitle : '滤芯该换了'}`, '出行：北京差旅行李还没勾完'],
       href: '/',
       label: '回到概览',
     });
@@ -304,7 +315,7 @@ function AiModal({ onClose, onOpen }: { onClose: () => void; onOpen: (href: stri
                 if (!await store.adoptActions(plan.actions, plan.key, plan.id)) return;
                 setPlan((current) => current ? { ...current, label: '已采纳' } : current);
                 setHistory((current) => current.map((item) => item.id === plan.id ? { ...item, adopted: true } : item));
-              } else if (plan.label === '一键采纳' && !await store.executeCrossPlan()) return;
+              } else if (plan.label === '一键采纳' && !await store.executeCrossPlan(plan.outfitDate)) return;
               const scene = plan.actions?.find((action): action is { type: 'apply_scene'; name: SceneName } => !!action && typeof action === 'object' && 'type' in action && action.type === 'apply_scene' && 'name' in action && SCENES.includes(action.name as SceneName));
               onOpen(plan.href);
               if (scene || plan.label === '一键采纳') await store.applyScene(scene?.name ?? '离家');
