@@ -29,6 +29,7 @@ docker compose down
 | `AI_LIFE_TZ` | `Asia/Shanghai` | 工作台服务时区。 |
 | `AI_LIFE_SHORTCUT_TOKEN` | 空 | 开启 [iOS 快捷指令记餐](ios-meal-shortcut.md) 的令牌。 |
 | `AI_LIFE_LEGACY_PASSWORD` | 空 | 迁移仍在使用公开默认密码的旧管理员账号时设置的新密码。迁移后可移除变量并重建容器。 |
+| `AI_LIFE_MEDIA_DIR` | `/app/server/data/media` | 衣橱图片在容器内的根目录，默认随 `data` 卷持久化。改到卷外时须为新路径单独挂载持久化目录。 |
 | `WEATHER_URL` | 空 | 可选的自定义天气来源。 |
 
 默认端口只发布到宿主机的 `127.0.0.1`。手机或其他机器可通过宿主机上的受控 HTTPS 反向代理访问。代理将网页和 `/api` 转发到同一个端口，保留原始 `Host` 并设置 `X-Forwarded-Proto: https`；为保证家居实时推送（`GET /api/home/events` SSE）生效，反向代理需关闭响应缓冲（例如 Nginx 设置 `proxy_buffering off;`）。从外部提供访问前先在本机创建管理员账号。手机端步骤见[安装与离线打包清单](mobile-pwa.md)。
@@ -40,7 +41,22 @@ docker compose down
 - **3D 户型与底图持久化**：2D/3D 户型方案（`HomeLayout`）、上传的 PNG/JPG/WebP 户型底图（`HomeFloorplanImage`）、家居实体偏好与语音别名均保存在 `data` 命名卷的 SQLite 数据库中，随下方标准备份脚本一并备份恢复，无需额外挂载目录。
 - **接入 `yes999zc/home-mate` 或小爱桥**：在设置页「语音助手与小米音箱接入」生成 Voice API Key 后，将 `home-mate` 的 LLM / Master Brain 地址设为 `http://<宿主机局域网IP>:1117/api/voice/v1`（模型 `ai-life-butler`），或将小爱桥 / HA Automation Webhook 指向 `/api/voice/ingress`。
 
+### NAS 衣橱图片
+
+默认配置将新单品原图、列表图和穿搭照按成员保存在数据卷的 `media` 子目录中。SQLite 仅保存引用，历史照片仍从原库读取。本地非容器运行时默认使用 `server/data/media`。
+
+如需将图片单独存放在 NAS，保留 `data` 卷，在 `compose.yaml` 的 `app.volumes` 下启用示例挂载 `/volume1/docker/ai-life/media:/app/server/data/media`。左侧换成宿主机实际目录，右侧与容器内的 `AI_LIFE_MEDIA_DIR` 保持一致。确保该目录供容器内的 `node` 用户读写，勿作为静态网站目录公开。已有图片时，先将原目录完整复制到新挂载位置，保持成员与子目录结构，再切换挂载。
+
 ## 备份与恢复
+
+**数据库备份不包含新衣橱图片。** 备份时暂停应用写入，同步备份下方的 SQLite 文件和整个媒体目录。NAS 单独挂载时可对宿主机目录做快照。默认命名卷可用以下命令导出到新的私有目录。
+
+```sh
+mkdir -m 700 ai-life-backup-media &&
+docker compose cp app:/app/server/data/media/. ./ai-life-backup-media/
+```
+
+恢复时，在重新启动应用前将同一备份时间点的媒体目录复制回原挂载位置，保留目录层级和容器用户的读写权限。首次上传之前媒体目录可能尚未创建。
 
 运行中的工作台可以在线备份。以下命令会在宿主机当前目录写入 `ai-life-backup.sqlite`，若同名文件已存在会停止。备份可能包含模型密钥和家居令牌，请保存在私有位置。
 

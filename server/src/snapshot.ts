@@ -49,8 +49,9 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
   const sceneBook = readSceneBook(session.haScenes);
 
   return {
-    items: items.map(({ memberId: _memberId, cover, priceCents, ...item }) => ({
-      ...item, cover: coverUrl(item.id, cover), price: priceCents === null ? null : centsToYuan(priceCents),
+    items: items.map(({ memberId: _memberId, cover, originalCover, priceCents, ...item }) => ({
+      ...item, cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
+      price: priceCents === null ? null : centsToYuan(priceCents),
     })),
     outfits: outfits.map(({ memberId: _memberId, itemIds, photo, ...outfit }) => ({
       ...outfit,

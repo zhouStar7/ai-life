@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DataMode } from './databaseEnvironment.js';
+import { migrateLegacyCategory } from '../../shared/wardrobe.js';
 import { localDate } from './localDate.js';
 import { ensureMemberData } from './members.js';
 import { inferTripDates } from '../../shared/trips.js';
@@ -15,6 +16,8 @@ async function isEmpty(db: Prisma.TransactionClient) {
   if (await db.profile.count()) return false;
   const counts = await Promise.all([
     db.sessionState.count(), db.nutritionTarget.count(), db.budget.count(), db.notice.count(),
+    db.outfitPlan.count(), db.wearLog.count(), db.wardrobeProfile.count(), db.styleSignal.count(),
+    db.wishlistItem.count(), db.calendarEntry.count(),
     db.wardrobeItem.count(), db.outfit.count(), db.meal.count(), db.recipe.count(),
     db.mealPlan.count(), db.pantryItem.count(), db.shoppingItem.count(),
     db.device.count(), db.alert.count(), db.trip.count(), db.expense.count(), db.packingTemplate.count(),
@@ -36,6 +39,23 @@ export async function seedIfEmpty(db: PrismaClient, mode: DataMode = 'demo') {
     const members = await tx.member.findMany({ where: { id: { not: local.id } }, select: { id: true } });
     for (const { id } of members) await ensureMemberData(tx, id);
     if (demo) await seedDemoContent(tx);
+    // Capture historical counts once, without changing how current adoption works.
+    await tx.$executeRaw`UPDATE WardrobeItem SET legacyWears = wears WHERE legacyWears IS NULL`;
+    const legacy = await tx.wardrobeItem.findMany({
+      where: { category: { in: ['裙装', '鞋包'] } }, select: { id: true, category: true, name: true },
+    });
+    const groups = new Map<string, string[]>();
+    for (const item of legacy) {
+      const category = migrateLegacyCategory(item.category, item.name);
+      if (category === item.category) continue;
+      if (!groups.has(category)) groups.set(category, []);
+      groups.get(category)!.push(item.id);
+    }
+    for (const [category, ids] of groups) {
+      for (let start = 0; start < ids.length; start += 500) {
+        await tx.wardrobeItem.updateMany({ where: { id: { in: ids.slice(start, start + 500) } }, data: { category } });
+      }
+    }
   });
 }
 

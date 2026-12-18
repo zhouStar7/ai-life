@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { MiddlewareHandler } from 'hono';
 import { isMonth } from '../../shared/spending.js';
-import { contextualDb, currentMemberId, requestContext } from './requestContext.js';
+import { contextualDb, currentMemberId, requestContext, withFileCleanup } from './requestContext.js';
 import { readSnapshot } from './snapshot.js';
 
 const noWrite = new Set([
@@ -75,9 +75,9 @@ export function mutations(db: PrismaClient): MiddlewareHandler {
       try { await execute(db); } catch (error) { if (!started) throw error; c.res = started; }
       return;
     }
-    const result = tail.then(() => db.$transaction(
-      tx => requestContext.run({ ...state, memberId, tx }, () => execute(tx)), { timeout: 35_000 },
-    ));
+    const result = tail.then(() => withFileCleanup(files => db.$transaction(
+      tx => requestContext.run({ ...state, memberId, tx, files }, () => execute(tx)), { timeout: 35_000 },
+    )));
     tail = result.then(() => undefined, () => undefined);
     try { await result; } catch (error) { if (!started) throw error; c.res = started; }
   };

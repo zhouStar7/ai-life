@@ -2,7 +2,7 @@ import { extractJson } from '../json.js';
 import { planOutfit, type ClosetItem } from '../wardrobePlan.js';
 import { complete, type ModelConfig } from './model.js';
 
-const PROMPT = '你是穿搭助手。只从给出的单品 id 里选一套今天能穿的，只返回 JSON：{"itemIds":[""],"reason":""}。一套尽量有一件上衣、一件裤装或裙装、一件鞋包。气温低于 18 度，或天气里有雨、冷、降温时，加上外套。优先穿过次数少的。reason 用一两句中文，点名穿过不超过 4 次的单品。';
+const PROMPT = '你是穿搭助手。只从给出的单品 id 里选一套今天能穿的，只返回 JSON：{"itemIds":[""],"reason":""}。优先选上衣搭裤装或半身裙，也可单穿连衣裙。连衣裙不搭上衣或下装。鞋独立选取，包袋和配饰可选，不能代替鞋。气温低于 18 度，或天气里有雨、冷、降温时，加上外套。优先穿过次数少的。reason 用一两句中文，点名穿过不超过 4 次的单品。';
 
 export function outfitFromModel(content: string, items: ClosetItem[]) {
   const parsed = extractJson(content);
@@ -12,6 +12,10 @@ export function outfitFromModel(content: string, items: ClosetItem[]) {
   const known = new Map(items.map((item) => [item.id, item]));
   const picked = [...new Set(itemIds)].map((id) => known.get(id)).filter((item): item is ClosetItem => Boolean(item));
   if (picked.length === 0) return null;
+  const categories = new Set(picked.map(item => item.category));
+  if (categories.has('连衣裙') && ['上衣', '裤装', '半身裙'].some(category => categories.has(category))) return null;
+  if (categories.has('裤装') && categories.has('半身裙')) return null;
+  if (categories.has('鞋包') || (categories.has('包袋') && !categories.has('鞋'))) return null;
   const unworn = picked.filter((item) => item.wears <= 4).map((item) => item.name);
   return {
     title: picked.map((item) => item.name).join(' · '),

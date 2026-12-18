@@ -2,7 +2,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 export const LOCAL_MEMBER_ID = 'local';
-export const requestContext = new AsyncLocalStorage<{ memberId: string; tx?: Prisma.TransactionClient }>();
+type Cleanup = () => Promise<void>;
+type FileChanges = { commit: Cleanup[]; rollback: Cleanup[] };
+export const requestContext = new AsyncLocalStorage<{ memberId: string; tx?: Prisma.TransactionClient; files?: FileChanges }>();
+
+// Both ordinary route transactions and the outer idempotency transaction own file cleanup.
+export async function withFileCleanup<T>(run: (files: FileChanges) => Promise<T>) {
+  const files: FileChanges = { commit: [], rollback: [] };
+  let committed = false;
+  try {
+    const result = await run(files);
+    committed = true;
+    return result;
+  } finally {
+    for (const cleanup of committed ? files.commit : files.rollback) {
+      try { await cleanup(); } catch (error) { console.error('Media cleanup failed', error); }
+    }
+  }
+}
 
 export function currentMemberId() {
   return requestContext.getStore()?.memberId ?? LOCAL_MEMBER_ID;
@@ -10,6 +27,7 @@ export function currentMemberId() {
 
 const privateModels = new Set([
   'memberState', 'wardrobeItem', 'wardrobePhoto', 'outfit', 'meal', 'recipe', 'nutritionTarget',
+  'outfitPlan', 'wearLog', 'wardrobeProfile', 'styleSignal', 'wishlistItem', 'calendarEntry',
   'dietPhoto', 'mealPlan', 'pantryItem', 'shoppingItem',
   'trip', 'expense', 'billImport', 'budget', 'notice', 'packingTemplate', 'quickMealDraft',
 ]);
@@ -76,7 +94,9 @@ export function contextualDb(db: PrismaClient): PrismaClient {
           if (typeof input !== 'function') return store?.tx ? Promise.all(input) : target.$transaction(input, options);
           if (store?.tx) return Promise.resolve().then(() => input(scoped));
           const memberId = store?.memberId ?? LOCAL_MEMBER_ID;
-          return target.$transaction((tx) => requestContext.run({ memberId, tx }, async () => input(scoped)), options);
+          return withFileCleanup(files => target.$transaction(
+            tx => requestContext.run({ memberId, tx, files }, async () => input(scoped)), options,
+          ));
         };
       }
       if (typeof key === 'string' && privateModels.has(key)) {

@@ -6,7 +6,7 @@ import { taobaoBookmark } from '../taobaoBookmark';
 import type { ImportDraft } from '../wardrobeImport';
 import { useStore } from '../store';
 import { CATEGORIES, type ClothingDraft, type WardrobeCategory, type WardrobeItem } from '../types';
-import { coverFromFile } from '../wardrobePhotos';
+import { itemPhotosFromFile } from '../wardrobePhotos';
 import { blankDraft, similarItems } from '../wardrobePlan';
 import { Icon } from './Icon';
 import { Field, Modal } from './ui';
@@ -44,7 +44,8 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
     <div className="form-grid">
       <Field label="名称" wide><input autoFocus={autoFocus} required disabled={disabled} value={draft.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
       <Field label="分类">
-        <select value={draft.category} disabled={disabled} onChange={(event) => onChange({ category: event.target.value as WardrobeCategory })}>
+        <select required value={draft.category === '鞋包' ? '' : draft.category} disabled={disabled} onChange={(event) => onChange({ category: event.target.value as WardrobeCategory })}>
+          {draft.category === '鞋包' && <option value="" disabled>鞋包（请选择分类）</option>}
           {CATEGORIES.map((item) => <option key={item}>{item}</option>)}
         </select>
       </Field>
@@ -103,9 +104,9 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
     setReading(true);
     setPhotoError('');
     try {
-      patch({ cover: await coverFromFile(file) });
+      patch(await itemPhotosFromFile(file));
     } catch {
-      setPhotoError('照片读取失败，请重新选择 JPG、PNG 或 WebP 图片。');
+      setPhotoError('照片读取失败，请重新选择不超过 16 MB 的 JPG、PNG 或 WebP 图片。');
     } finally {
       setReading(false);
       if (photo.current) photo.current.value = '';
@@ -146,7 +147,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
             </div>
             <h3>{editing.name}</h3>
             <dl>
-              <div><dt>分类</dt><dd>{editing.category}</dd></div>
+              <div><dt>分类</dt><dd>{editing.category === '鞋包' ? '鞋包（请编辑确认分类）' : editing.category}</dd></div>
               <div><dt>颜色</dt><dd>{editing.color}</dd></div>
               <div><dt>季节</dt><dd>{editing.season}</dd></div>
               <div><dt>场合 / 风格</dt><dd>{editing.occasion}</dd></div>
@@ -180,7 +181,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
                 </button>
                 <div>
                   <strong>{reading ? '处理照片中…' : draft.cover ? '点照片可以更换' : '单品照片（选填）'}</strong>
-                  {draft.cover && <button type="button" className="btn-text small" disabled={busy} onClick={() => patch({ cover: '' })}>移除照片</button>}
+                  {draft.cover && <button type="button" className="btn-text small" disabled={busy} onClick={() => patch({ cover: '', originalCover: '' })}>移除照片</button>}
                   {photoError && <p role="alert" className="entry-error">{photoError}</p>}
                 </div>
               </div>
@@ -221,9 +222,9 @@ export function BatchModal({ initial, note, onClose, onAdded }: {
     setReading(true);
     setPhotoError('');
     try {
-      patch(key, { cover: await coverFromFile(file) });
+      patch(key, await itemPhotosFromFile(file));
     } catch {
-      setPhotoError('照片读取失败，请重新选择 JPG、PNG 或 WebP 图片。');
+      setPhotoError('照片读取失败，请重新选择不超过 16 MB 的 JPG、PNG 或 WebP 图片。');
     } finally {
       setReading(false);
     }
@@ -255,7 +256,7 @@ export function BatchModal({ initial, note, onClose, onAdded }: {
                     event.target.value = '';
                   }} />
                 </Field>
-                {draft.cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => patch(key, { cover: '' })}>移除照片</button> : null}
+                {draft.cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => patch(key, { cover: '', originalCover: '' })}>移除照片</button> : null}
               </div>
               {displayPrice != null ? <p className="muted">页面参考价 {yuan(displayPrice)}</p> : null}
               <EntryFields draft={draft} onChange={(next) => patch(key, next)} disabled={busy} />
@@ -326,7 +327,8 @@ export function OrderModal({ products, onClose, onDrafts }: {
 }) {
   const store = useStore();
   const [text, setText] = useState('');
-  const [cover, setCover] = useState('');
+  const [photos, setPhotos] = useState<Awaited<ReturnType<typeof itemPhotosFromFile>>>();
+  const cover = photos?.cover;
   const [useModel, setUseModel] = useState(false);
   const [reading, setReading] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
@@ -340,9 +342,9 @@ export function OrderModal({ products, onClose, onDrafts }: {
     setReadingPhoto(true);
     setMessage('');
     try {
-      setCover(await coverFromFile(file));
+      setPhotos(await itemPhotosFromFile(file));
     } catch {
-      setMessage('照片读取失败，请重试或选择 JPG、PNG 或 WebP 图片。');
+      setMessage('照片读取失败，请重试或选择不超过 16 MB 的 JPG、PNG 或 WebP 图片。');
     } finally {
       setReadingPhoto(false);
       if (photo.current) photo.current.value = '';
@@ -359,9 +361,9 @@ export function OrderModal({ products, onClose, onDrafts }: {
       const notes = [];
       if (result?.unreadLinks) notes.push(`${result.unreadLinks} 条链接未能读取，可复制淘宝分享文案或从商品页用书签导入。`);
       if (result?.missingCovers) notes.push(`${result.missingCovers} 张商品图未能下载，可在草稿里补图。`);
-      if (cover) {
-        if (drafts.length) drafts[0] = { ...drafts[0], cover };
-        else drafts.push({ ...blankDraft(), cover });
+      if (photos) {
+        if (drafts.length) drafts[0] = { ...drafts[0], ...photos };
+        else drafts.push({ ...blankDraft(), ...photos });
       }
       if (drafts.length) onDrafts(drafts, notes.join(''));
       else setMessage(notes.join('') || '没有读出衣物。请补充商品名称，例如白色衬衫，或添加一张照片。');
@@ -395,7 +397,7 @@ export function OrderModal({ products, onClose, onDrafts }: {
           <div className="row-actions">
             <input ref={photo} type="file" accept="image/*" hidden onChange={(event) => { void selectPhoto(event.target.files?.[0]); }} />
             <button type="button" className="btn-ghost small" disabled={busy} onClick={() => photo.current?.click()}>{readingPhoto ? '处理照片中…' : cover ? '更换照片' : '选择照片'}</button>
-            {cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => setCover('')}>移除照片</button> : null}
+            {cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => setPhotos(undefined)}>移除照片</button> : null}
           </div>
         </div>
         {!products && store.source === 'api' && store.model.baseUrl ? (

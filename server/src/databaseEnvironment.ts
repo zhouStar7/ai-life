@@ -17,3 +17,7 @@ export function configureDatabase(env: NodeJS.ProcessEnv = process.env, root = s
   }
   return mode;
 }
+
+export function mediaDirectory(env: NodeJS.ProcessEnv = process.env, root = serverRoot) {
+  return path.resolve(env.AI_LIFE_MEDIA_DIR?.trim() || path.join(root, 'data', 'media'));
+}

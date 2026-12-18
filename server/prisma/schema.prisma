@@ -8,14 +8,21 @@ datasource db {
 }
 
 model Profile {
-  id          String @id
-  name        String
-  modelBase   String @default("")
-  modelName   String @default("")
-  modelKey    String @default("")
-  haBase      String @default("")
-  haToken     String @default("")
-  voiceApiKey String @default("")
+  id                        String  @id
+  name                      String
+  modelBase                 String  @default("")
+  modelName                 String  @default("")
+  modelKey                  String  @default("")
+  imageModelBase            String  @default("")
+  imageModelName            String  @default("")
+  imageModelKey             String  @default("")
+  imageModelUseSameEndpoint Boolean @default(true)
+  weatherProvider           String  @default("open-meteo")
+  weatherApiHost            String  @default("")
+  weatherApiKey             String  @default("")
+  haBase                    String  @default("")
+  haToken                   String  @default("")
+  voiceApiKey               String  @default("")
 }
 
 model Member {
@@ -91,18 +98,47 @@ model SessionState {
   haScenes            String  @default("{}")
 }
 
+enum WardrobeStatus {
+  wearing
+  seasonal
+  idle
+  archived
+}
+
 model WardrobeItem {
-  id         String  @id
-  memberId   String  @default("local")
-  name       String
-  category   String
-  season     String
-  color      String
-  occasion   String
-  wears      Int
-  createdAt  String
-  cover      String  @default("")
-  priceCents BigInt?
+  id              String         @id
+  memberId        String         @default("local")
+  name            String
+  category        String
+  season          String
+  color           String
+  occasion        String
+  wears           Int
+  createdAt       String
+  cover           String         @default("")
+  priceCents      BigInt?
+  originalCover   String         @default("")
+  status          WardrobeStatus @default(wearing)
+  archivedAt      String?
+  brand           String?
+  purchaseDate    String?
+  purchaseChannel String?
+  sourceUrl       String?
+  sizeInfo        String?
+  style           String?
+  fit             String?
+  material        String?
+  thickness       String?
+  tempMin         Int?
+  tempMax         Int?
+  careInfo        String?
+  comfort         Int?
+  liking          Int?
+  fitFeeling      String?
+  storageLocation String?
+  homeRoomId      String?
+  homeFurnitureId String?
+  legacyWears     Int?
 
   @@index([memberId, createdAt])
 }
@@ -125,6 +161,87 @@ model Outfit {
 
   @@index([memberId])
   @@index([memberId, date])
+}
+
+model OutfitPlan {
+  id             String   @id
+  memberId       String   @default("local")
+  date           String
+  title          String   @default("")
+  itemIds        String   @default("[]")
+  layoutJson     String   @default("[]")
+  source         String   @default("manual")
+  occasion       String   @default("")
+  weatherSummary String   @default("")
+  tripId         String?
+  createdAt      DateTime @default(now())
+
+  @@index([memberId, date])
+}
+
+model WearLog {
+  id              String  @id
+  memberId        String  @default("local")
+  date            String
+  photo           String  @default("")
+  itemIds         String  @default("[]")
+  confirmed       Boolean @default(false)
+  weatherSnapshot String?
+  occasion        String  @default("")
+  note            String  @default("")
+
+  @@index([memberId, date])
+}
+
+model WardrobeProfile {
+  memberId        String  @id @default("local")
+  gender          String?
+  age             Int?
+  heightCm        Float?
+  weightKg        Float?
+  occupation      String?
+  workEnvironment String?
+  lifestyle       String?
+  occasions       String  @default("[]")
+  preferencesJson String  @default("{}")
+}
+
+model StyleSignal {
+  id         String   @id
+  memberId   String   @default("local")
+  occasion   String   @default("")
+  kind       String
+  itemIds    String   @default("[]")
+  detailJson String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  @@index([memberId, occasion])
+}
+
+model WishlistItem {
+  id             String   @id
+  memberId       String   @default("local")
+  name           String
+  category       String
+  color          String   @default("")
+  cover          String   @default("")
+  originalCover  String   @default("")
+  priceCents     BigInt?
+  sourceUrl      String?
+  attributesJson String   @default("{}")
+  createdAt      DateTime @default(now())
+
+  @@index([memberId, createdAt])
+}
+
+model CalendarEntry {
+  id       String @id
+  memberId String @default("local")
+  date     String
+  occasion String @default("")
+  note     String @default("")
+
+  @@unique([memberId, date])
 }
 
 model DietPhoto {
