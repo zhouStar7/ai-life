@@ -30,6 +30,8 @@ docker compose down
 | `AI_LIFE_SHORTCUT_TOKEN` | 空 | 开启 [iOS 快捷指令记餐](ios-meal-shortcut.md) 的令牌。 |
 | `AI_LIFE_LEGACY_PASSWORD` | 空 | 迁移仍在使用公开默认密码的旧管理员账号时设置的新密码。迁移后可移除变量并重建容器。 |
 | `AI_LIFE_MEDIA_DIR` | `/app/server/data/media` | 衣橱图片在容器内的根目录，默认随 `data` 卷持久化。改到卷外时须为新路径单独挂载持久化目录。 |
+| `QWEATHER_API_HOST` | 空 | 和风天气专属域名。设置页保存的完整配置优先。 |
+| `QWEATHER_API_KEY` | 空 | 与上述域名配套的服务端密钥。设置页清空配置并保存后，忽略环境配置并使用 Open-Meteo。 |
 | `WEATHER_URL` | 空 | 可选的自定义天气来源。 |
 
 默认端口只发布到宿主机的 `127.0.0.1`。手机或其他机器可通过宿主机上的受控 HTTPS 反向代理访问。代理将网页和 `/api` 转发到同一个端口，保留原始 `Host` 并设置 `X-Forwarded-Proto: https`；为保证家居实时推送（`GET /api/home/events` SSE）生效，反向代理需关闭响应缓冲（例如 Nginx 设置 `proxy_buffering off;`）。从外部提供访问前先在本机创建管理员账号。手机端步骤见[安装与离线打包清单](mobile-pwa.md)。

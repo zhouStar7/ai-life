@@ -31,14 +31,14 @@ export class ModelError extends Error {
   }
 }
 
-async function requestModel(url: string, apiKey: string, signal: AbortSignal, body?: string) {
+async function requestModel(url: string, apiKey: string, signal: AbortSignal, body?: string | FormData) {
   const headers = new Headers();
   try {
     if (apiKey) headers.set('authorization', `Bearer ${apiKey}`);
   } catch {
     throw new ModelError('unauthorized');
   }
-  if (body) headers.set('content-type', 'application/json');
+  if (typeof body === 'string') headers.set('content-type', 'application/json');
   try {
     return await fetch(url, { redirect: 'error', signal, headers, ...(body ? { method: 'POST', body } : {}) });
   } catch (error) {
@@ -74,7 +74,7 @@ async function modelResponseError(response: Response, image = false) {
   return new ModelError(status >= 500 ? 'upstream_unavailable' : 'upstream_rejected', status);
 }
 
-async function compatibleRequest(config: ModelConfig, path: string, signal: AbortSignal, body?: string, image = false) {
+export async function compatibleRequest(config: ModelConfig, path: string, signal: AbortSignal, body?: string | FormData, image = false) {
   const { apiBase, fallbackBase } = modelEndpoint(config.baseUrl);
   const response = await requestModel(`${apiBase}${path}`, config.apiKey, signal, body);
   if (response.ok) return response;
@@ -85,7 +85,7 @@ async function compatibleRequest(config: ModelConfig, path: string, signal: Abor
   return fallback;
 }
 
-async function readModelJson(response: Response) {
+export async function readModelJson(response: Response) {
   try { return await response.json(); } catch (error) {
     if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) throw new ModelError('timeout');
     throw new ModelError('invalid_response', response.status);
@@ -139,7 +139,7 @@ function modelEntries(rows: unknown, key: 'name' | 'id'): ModelEntry[] {
 }
 
 // A generated 64 × 64 red RGB PNG. The question deliberately omits the expected color.
-const probeImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC';
+export const probeImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC';
 
 export async function checkCapability(config: ModelConfig, capability: 'text' | 'image') {
   const content: ChatContent = capability === 'image' ? [

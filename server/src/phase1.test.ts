@@ -158,9 +158,11 @@ test('weather refresh records the city, source and last successful update', asyn
   let failed = false;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
+    if (url.hostname === 'geocoding-api.open-meteo.com') return Response.json({ results: [{ latitude: 31.23, longitude: 121.47 }] });
     if (url.hostname !== 'api.open-meteo.com') return original(input, init);
     assert.equal(url.searchParams.get('latitude'), '31.23');
-    return Response.json(failed ? {} : { current: { temperature_2m: 9.5, weather_code: 61 } });
+    return Response.json(failed ? {} : { current: { temperature_2m: 9.5, weather_code: 61 },
+      daily: { time: ['2026-12-18'], temperature_2m_max: [12], temperature_2m_min: [6] } });
   };
   try {
     const refresh = () => json('/api/weather/refresh', { method: 'POST', body: JSON.stringify({ city: '上海' }) });

@@ -41,11 +41,11 @@ function sameSecret(left: string, right: string) {
 }
 
 function ownerOnly(method: string, path: string) {
-  return (method === 'PUT' && (path === '/api/model' || path === '/api/home' || /^\/api\/home\/layouts\/[^/]+$/.test(path)))
+  return (method === 'PUT' && (path === '/api/model' || path === '/api/weather' || path === '/api/home' || /^\/api\/home\/layouts\/[^/]+$/.test(path)))
     || (method === 'GET' && (path === '/api/home/catalog' || path === '/api/voice/config'))
     || (method === 'PATCH' && /^\/api\/home\/preferences\/[^/]+$/.test(path))
     || (method === 'POST' && (
-      path === '/api/model/check'
+      path === '/api/model/check' || path === '/api/weather/check'
       || path === '/api/devices/bind-sample'
       || /^\/api\/home\/scenes\/[^/]+$/.test(path)
       || path === '/api/home/layouts'
