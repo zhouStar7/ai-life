@@ -46,6 +46,7 @@ export type ClosetItem = {
   color: string;
   occasion: string;
   wears: number;
+  status?: string;
 };
 
 const LOW_WEAR = 4;
@@ -53,7 +54,7 @@ const LOW_WEAR = 4;
 export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolean, weatherLabel: string, avoid: string[] = []) {
   const temp = weatherOn ? temperature(weatherLabel) : null;
   const wantCoat = weatherOn && ((temp !== null && temp < 18) || /雨|冷|降温/.test(weatherLabel));
-  const closet = items.map(item => ({ ...item, category: migrateLegacyCategory(item.category, item.name) }));
+  const closet = items.filter(item => item.status !== 'archived').map(item => ({ ...item, category: migrateLegacyCategory(item.category, item.name) }));
   const tops = ranked(closet.filter((item) => item.category === '上衣'), temp, weatherOn);
   const bottoms = ranked(closet.filter((item) => item.category === '裤装' || item.category === '半身裙'), temp, weatherOn);
   const shoes = ranked(closet.filter((item) => item.category === '鞋'), temp, weatherOn);
@@ -81,7 +82,7 @@ export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolea
   const unworn = picked.filter((item) => item.wears <= LOW_WEAR);
   const reason = [
     weatherOn ? (weatherLabel.trim() || '按当前天气来配') : '没拿到天气，按当前衣橱来配',
-    unworn.length > 0 ? `久未穿着：${unworn.map((item) => item.name).join('、')}` : picked.length > 0 ? '这几件都穿过一阵了' : '衣橱里还没有能搭配的单品',
+    unworn.length > 0 ? `实穿记录较少：${unworn.map((item) => item.name).join('、')}` : picked.length > 0 ? '这几件都穿过一阵了' : '衣橱里还没有能搭配的单品',
   ].join('。');
   return {
     title: picked.map((item) => item.name).join(' · '),
@@ -136,4 +137,32 @@ function idsOf(items: ClosetItem[]) {
 
 function mod(index: number, size: number) {
   return ((index % size) + size) % size;
+}
+
+// The caller scopes records to one member. Multiple looks on a day count once per item.
+export function wearCounts(logs: { date: string; confirmed: boolean; itemIds: string[] }[]) {
+  const days = new Map<string, Set<string>>();
+  for (const log of logs) {
+    if (!log.confirmed) continue;
+    for (const id of log.itemIds) {
+      if (!days.has(id)) days.set(id, new Set());
+      days.get(id)!.add(log.date);
+    }
+  }
+  return new Map([...days].map(([id, dates]) => [id, dates.size]));
+}
+
+export function samePieces(a: string[], b: string[]) {
+  return a.length === b.length && a.every(id => b.includes(id));
+}
+
+// Rule-based voice and text entry use the same local day as the calendar.
+export function outfitTargetDate(text: string, today: string) {
+  const explicit = text.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  if (explicit) return explicit;
+  const offset = /后天/.test(text) ? 2 : /明天|明日/.test(text) ? 1 : 0;
+  if (!offset) return today;
+  const day = new Date(`${today}T12:00:00`);
+  day.setDate(day.getDate() + offset);
+  return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
 }

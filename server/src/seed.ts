@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DataMode } from './databaseEnvironment.js';
 import { migrateLegacyCategory } from '../../shared/wardrobe.js';
+import { recomputeWears } from './wardrobeRecords.js';
 import { localDate } from './localDate.js';
 import { ensureMemberData } from './members.js';
 import { inferTripDates } from '../../shared/trips.js';
@@ -39,8 +40,9 @@ export async function seedIfEmpty(db: PrismaClient, mode: DataMode = 'demo') {
     const members = await tx.member.findMany({ where: { id: { not: local.id } }, select: { id: true } });
     for (const { id } of members) await ensureMemberData(tx, id);
     if (demo) await seedDemoContent(tx);
-    // Capture historical counts once, without changing how current adoption works.
+    // M0 already captured some legacy counts. Rebuild only the derived counter, including for those rows.
     await tx.$executeRaw`UPDATE WardrobeItem SET legacyWears = wears WHERE legacyWears IS NULL`;
+    for (const { id } of [local, ...members]) await recomputeWears(tx, id);
     const legacy = await tx.wardrobeItem.findMany({
       where: { category: { in: ['裙装', '鞋包'] } }, select: { id: true, category: true, name: true },
     });

@@ -1,3 +1,4 @@
+import { adoptPlan } from '../wardrobeRecords.js';
 import { isMonth } from '../../../shared/spending.js';
 import { inferTripDates, tripDateLabel, tripStatus } from '../../../shared/trips.js';
 import type { PrismaClient } from '@prisma/client';
@@ -89,12 +90,12 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const trip = await db.trip.findUnique({ where: { id: c.req.param('id') } });
     if (!trip) return c.json({ error: 'missing' }, 404);
     const session = await db.sessionState.findUniqueOrThrow({ where: { id: 'local' } });
-    const items = await db.wardrobeItem.findMany();
+    const items = await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } });
     const timeline = readJson<{ detail: string }[]>(trip.timeline, []);
     const destination = destinationOf(trip.title, timeline.map((node) => node.detail));
     const outfit = pickTravelOutfit(items, destination, session.weatherLabel, session.weatherOn);
     const packing = readJson<{ text: string }[]>(trip.packing, []).map((item) => item.text);
-    const confirmation = prepKey(trip.id, outfit.itemIds, packing);
+    const confirmation = prepKey(trip.id, trip.startDate || localDate(), outfit.itemIds, packing);
     const scene = { name: '离家', via: session.haConnected ? 'home-assistant' : 'local' };
     const date = localDate();
     const meals = await db.meal.findMany({ where: { date } });
@@ -315,23 +316,28 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const session = await db.sessionState.findUniqueOrThrow({ where: { id: 'local' } });
     const timeline = readJson<{ detail: string }[]>(trip.timeline, []);
     const destination = destinationOf(trip.title, timeline.map((node) => node.detail));
-    const outfit = pickTravelOutfit(await db.wardrobeItem.findMany(), destination, session.weatherLabel, session.weatherOn);
+    const outfit = pickTravelOutfit(await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } }), destination, session.weatherLabel, session.weatherOn);
     const packing = readJson<{ text: string }[]>(trip.packing, []).map((item) => item.text);
-    if (body.confirmation !== prepKey(trip.id, outfit.itemIds, packing)) return c.json({ error: '请重新预览准备包' }, 409);
+    if (body.confirmation !== prepKey(trip.id, trip.startDate || localDate(), outfit.itemIds, packing)) return c.json({ error: '请重新预览准备包' }, 409);
     await db.$transaction(async (tx) => {
       const claimed = await tx.trip.updateMany({ where: { id: trip.id, prepAdopted: false }, data: { prepAdopted: true } });
       if (!claimed.count) return;
-      await tx.wardrobeItem.updateMany({ where: { id: { in: outfit.itemIds } }, data: { wears: { increment: 1 } } });
+      if (outfit.itemIds.length) {
+        const plan = await adoptPlan(tx, {
+          itemIds: outfit.itemIds, title: outfit.title, tripId: trip.id, date: trip.startDate || localDate(), source: 'travel',
+        });
+        if (!plan) throw new Error('出行单品已变更，请重新预览准备包');
+      }
       const memberId = currentMemberId();
       const current = await tx.memberState.findUniqueOrThrow({ where: { memberId } });
       const tips = new Set(readJson<string[]>(current.adoptedTips, []));
       tips.add('prep');
-      await tx.memberState.update({ where: { memberId }, data: { adoptedTips: JSON.stringify([...tips]), outfitAdopted: outfit.itemIds.length > 0 || current.outfitAdopted } });
+      await tx.memberState.update({ where: { memberId }, data: { adoptedTips: JSON.stringify([...tips]) } });
     });
     return c.json({ snapshot: await readSnapshot(db) });
   });
 }
 
-function prepKey(id: string, outfit: string[], packing: string[]) {
-  return createHash('sha256').update(JSON.stringify([id, outfit, packing])).digest('hex');
+function prepKey(id: string, date: string, outfit: string[], packing: string[]) {
+  return createHash('sha256').update(JSON.stringify([id, date, outfit, packing])).digest('hex');
 }

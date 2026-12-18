@@ -34,6 +34,10 @@ export function coverUrl(id: string, cover: string, original = false) {
   return `${url}${url.includes('?') ? '&' : '?'}original=1`;
 }
 
+export function wearPhotoUrl(id: string, photo: string) {
+  return photoUrl(`/api/wardrobe/wear-logs/${encodeURIComponent(id)}/photo`, photo);
+}
+
 export function outfitPhotoUrl(id: string, photo: string) {
   return photoUrl(`/api/outfits/${encodeURIComponent(id)}/photo`, photo);
 }

@@ -19,7 +19,8 @@ import { estimateMeal, pickRecipe } from '../dietPlan.js';
 import { homeActions, homeControlEngine } from '../homeActions.js';
 import type { HomeBridge } from '../homeBridge.js';
 import { readJson, uid } from '../ids.js';
-import { localDate } from '../localDate.js';
+import { outfitTargetDate } from '../../../shared/wardrobe.js';
+import { isLocalDate, localDate } from '../localDate.js';
 import { centsToYuan, yuanToCents } from '../money.js';
 import { contextualDb, requestContext } from '../requestContext.js';
 import { readSnapshot } from '../snapshot.js';
@@ -572,7 +573,7 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
       }
 
       // 2c. 衣：穿搭建议或采纳
-      if (/(今天穿什么|穿什么合适|推荐穿搭|搭配建议|穿搭)/.test(utterance) && !isCrossLife) {
+      if (/(今天穿什么|穿什么合适|推荐穿搭|搭配建议|穿搭|就穿这套|按这套穿)/.test(utterance) && !isCrossLife) {
         const outfit = planOutfit(
           snap.items.map((i) => ({ ...i, memberId, cover: '', priceCents: null })),
           snap.suggestionIndex,
@@ -580,11 +581,14 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
           snap.weatherLabel,
         );
         if (/(采纳|就穿这套|按这套穿)/.test(utterance) && outfit.itemIds.length > 0) {
-          await adopt(scopedDb, 'outfit', [{ type: 'adopt_outfit', itemIds: outfit.itemIds }], demo);
+          const date = outfitTargetDate(utterance, localDate());
+          if (!isLocalDate(date)) return { replyText: '请确认穿搭计划的日期。', route: 'life_rule', executedActions: [], cardHref: '/wardrobe' };
+          const { results } = await adopt(scopedDb, 'voice', [{ type: 'adopt_outfit', itemIds: outfit.itemIds, title: outfit.title, date }], demo);
+          if (results[0]?.error) return { replyText: '衣橱已变化，请重新选择穿搭。', route: 'life_rule', executedActions: [], cardHref: '/wardrobe' };
           return {
-            replyText: `已采纳今日穿搭「${outfit.title}」，穿着次数已记录。`,
+            replyText: `已将「${outfit.title}」加入${date === localDate() ? '今日' : date}穿搭计划。`,
             route: 'life_rule',
-            executedActions: [{ type: 'adopt_outfit', label: outfit.title, status: 'done' }],
+            executedActions: [{ type: 'adopt_outfit', label: outfit.title, status: results[0].status }],
             cardHref: '/wardrobe',
           };
         }

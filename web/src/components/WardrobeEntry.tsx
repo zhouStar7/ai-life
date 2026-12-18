@@ -79,8 +79,11 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
   const visitedDetail = useRef(false);
   const busy = reading || store.saving;
   const similar = view === 'edit' ? similarItems(store.items, draft, editing?.id) : [];
+  const archived = editing?.status === 'archived';
+  const inUse = editing && [...store.outfits, ...store.outfitPlans, ...store.wearLogs].some(row => row.itemIds.includes(editing.id));
+  const removeLabel = archived ? '彻底删除' : '归档单品';
   const title = editing
-    ? { detail: '单品详情', edit: '编辑单品', remove: '删除单品' }[view]
+    ? { detail: '单品详情', edit: '编辑单品', remove: removeLabel }[view]
     : fromPhoto ? '确认入库' : '添加单品';
 
   useEffect(() => {
@@ -126,7 +129,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
 
   async function remove() {
     if (!editing || busy) return;
-    if (await store.removeItem(editing.id)) (onRemove ?? onClose)();
+    if (await store.removeItem(editing.id, archived)) (onRemove ?? onClose)();
   }
 
   function cancel() {
@@ -151,22 +154,26 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
               <div><dt>颜色</dt><dd>{editing.color}</dd></div>
               <div><dt>季节</dt><dd>{editing.season}</dd></div>
               <div><dt>场合 / 风格</dt><dd>{editing.occasion}</dd></div>
-              <div><dt>穿着次数</dt><dd>{editing.wears} 次</dd></div>
+              <div><dt>确认实穿</dt><dd>{editing.wears} 次</dd></div>
+              {!!editing.legacyWears && <div><dt>历史参考</dt><dd>{editing.legacyWears} 次</dd></div>}
               <div><dt>添加日期</dt><dd>{editing.createdAt.slice(0, 10)}</dd></div>
               {editing.price != null && <div><dt>购入价格</dt><dd>{yuan(editing.price)}</dd></div>}
             </dl>
+            <p className="wardrobe-meta">{archived ? '已归档，历史穿搭与统计仍保留。' : '同一天穿多套，同一单品只计一次。'}{editing.legacyWears ? ' 历史参考含旧采纳次数。' : ''}</p>
             <div className="modal-actions wardrobe-detail-actions">
-              <button type="button" className="btn danger" onClick={() => setView('remove')}>删除单品</button>
-              <button type="button" className="btn" ref={editButton} onClick={() => startEditing(editing)}>编辑单品</button>
+              {(!archived || !inUse) && <button type="button" className="btn-ghost" onClick={() => setView('remove')}>{removeLabel}</button>}
+              {archived ? (
+                <button type="button" className="btn" disabled={busy} onClick={async () => { if (await store.restoreItem(editing.id)) onClose(); }}>恢复在穿</button>
+              ) : <button type="button" className="btn" ref={editButton} onClick={() => startEditing(editing)}>编辑单品</button>}
             </div>
           </div>
         )}
         {editing && view === 'remove' && (
           <>
-            <p>从衣橱移除「{editing.name}」？包含它的穿搭会缺少这件单品。</p>
+            <p>{archived ? `彻底删除「${editing.name}」及其照片？此操作无法撤销。` : `归档「${editing.name}」后，单品库和推荐将隐藏它。历史记录会保留，随时可以恢复。`}</p>
             <div className="modal-actions">
               <button type="button" className="btn-ghost" autoFocus onClick={cancel}>取消</button>
-              <button type="button" className="btn danger" onClick={() => { void remove(); }}>确认删除</button>
+              <button type="button" className="btn danger" onClick={() => { void remove(); }}>{archived ? '确认删除' : '确认归档'}</button>
             </div>
           </>
         )}

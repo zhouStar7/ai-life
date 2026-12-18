@@ -7,7 +7,7 @@ export const SCENES = ['回家', '离家', '睡眠', '影院'] as const;
 export const ROUTES = ['/', '/wardrobe', '/diet', '/home', '/travel', '/spending', '/settings'];
 
 export type Action =
-  | { type: 'adopt_outfit'; itemIds: string[] }
+  | { type: 'adopt_outfit'; itemIds: string[]; date?: string; title?: string }
   | { type: 'add_meal'; id?: string; slot: string; name: string; time: string; kcal: number; protein: number; carb: number; fat: number }
   | { type: 'apply_scene'; name: string }
   | { type: 'control_home'; entityId: string; action: string; params?: Record<string, unknown>; label?: string }
@@ -33,7 +33,12 @@ export function parseActions(value: unknown): Action[] {
     if (!raw || typeof raw !== 'object') continue;
     const row = raw as Record<string, unknown>;
     if (row.type === 'adopt_outfit' && Array.isArray(row.itemIds)) {
-      actions.push({ type: 'adopt_outfit', itemIds: row.itemIds.filter((id): id is string => typeof id === 'string') });
+      if (row.date !== undefined && !isLocalDate(row.date)) continue;
+      if (!row.itemIds.every(id => typeof id === 'string')) continue;
+      actions.push({
+        type: 'adopt_outfit', itemIds: row.itemIds, date: row.date,
+        title: typeof row.title === 'string' ? row.title.trim().slice(0, 100) : undefined,
+      });
     } else if (row.type === 'add_meal' && typeof row.name === 'string' && SLOTS.includes(row.slot as (typeof SLOTS)[number])) {
       actions.push({
         type: 'add_meal',

@@ -15,7 +15,7 @@ export function outfit(db: DatabaseSync, memberId = 'local') {
     WHERE member.memberId = ?`).get(memberId);
   if (!state) throw new Error('Missing session');
   const items = db.prepare(`SELECT id, name, category, season, color, occasion, wears
-    FROM WardrobeItem WHERE memberId = ?`).all(memberId);
+    FROM WardrobeItem WHERE memberId = ? AND status <> 'archived'`).all(memberId);
   return planOutfit(items as ClosetItem[], Number(state.suggestionIndex), Boolean(state.weatherOn), String(state.weatherLabel));
 }
 

@@ -18,7 +18,7 @@ import './wardrobe.css';
 const filters = ['全部', ...CATEGORIES] as const;
 const sortOptions = [
   { value: 'new', label: '添加时间' },
-  { value: 'wears', label: '穿着频次' },
+  { value: 'wears', label: '实穿次数' },
 ] as const;
 type Filter = '全部' | WardrobeCategory;
 type SortKey = (typeof sortOptions)[number]['value'];
@@ -40,7 +40,7 @@ function WardrobeCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void
     <article className="card item-card wardrobe-card">
       <button type="button" className="wardrobe-card-photo" aria-label={`查看 ${item.name}`} aria-haspopup="dialog" onClick={onOpen}>
         <ClothingImage item={item} />
-        {item.wears <= 4 && <span className="wardrobe-low-wear">较少穿着</span>}
+        {item.status === 'archived' && <span className="wardrobe-low-wear">已归档</span>}
       </button>
       <div className="wardrobe-card-body">
         <div className="wardrobe-card-head">
@@ -50,7 +50,7 @@ function WardrobeCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void
         <p className="wardrobe-meta"><span>{item.category === '鞋包' ? '鞋包（待确认）' : item.category}</span><span>{item.season}</span><span>{item.occasion}</span></p>
         <div className="wardrobe-wear">
           <span><i style={{ backgroundColor: colorHex(item.color) }} aria-hidden="true" />{item.color}</span>
-          <strong>已穿 {item.wears} 次</strong>
+          <strong>实穿 {item.wears} 次</strong>
         </div>
       </div>
     </article>
@@ -70,6 +70,7 @@ function WardrobeSidebar({
 }) {
   const store = useStore();
   const today = useLocalDate();
+  const plans = store.outfitPlans.filter(plan => plan.date === today);
   const month = reportMonth(today);
   const amount = sumAmount(monthExpenses(store.expenses, '衣', month));
   const budget = store.budgets.衣;
@@ -79,7 +80,7 @@ function WardrobeSidebar({
     <aside className="wardrobe-aside" aria-label="穿搭与衣类支出">
       <section className="card wardrobe-panel" aria-labelledby="wardrobe-today">
         <header className="wardrobe-panel-head">
-          <h2 id="wardrobe-today" tabIndex={-1}>今日穿搭</h2>
+          <h2 id="wardrobe-today" tabIndex={-1}>今日推荐</h2>
           <span className="wardrobe-weather">{store.weatherOn ? store.weatherLabel : '天气未知'}</span>
         </header>
         {suggestedItems.length ? (
@@ -102,15 +103,19 @@ function WardrobeSidebar({
             </div>
             <div className="wardrobe-look-actions">
               <button type="button" className="btn" data-testid="adopt-outfit" disabled={store.saving || store.outfitAdopted} onClick={store.adoptOutfitSuggestion}>
-                <Icon name="check" />{store.outfitAdopted ? '已采纳' : '采纳穿搭'}
+                <Icon name="check" />{store.outfitAdopted ? '已加入计划' : '加入今日计划'}
               </button>
               <button type="button" className="btn-ghost" disabled={store.saving} onClick={store.refreshSuggestion}><Icon name="refresh" />换一换</button>
               <button type="button" className="btn-text wardrobe-save-look" disabled={store.saving || alreadySaved} onClick={onSaveSuggestion}>
-                {alreadySaved ? '已保存到穿搭集' : '保存到穿搭集'}
+                {alreadySaved ? '已收藏为模板' : '收藏为模板'}
               </button>
             </div>
           </>
         ) : <p className="wardrobe-panel-empty">{store.source === 'loading' ? '正在读取穿搭…' : '添加单品后，就可以在这里查看穿搭。'}</p>}
+        <div className="wardrobe-plan-summary">
+          <a className="wardrobe-cal-jump" href="#wardrobe-saved"><Icon name="calendar" />今日计划 · {plans.length} 套</a>
+          <p className="wardrobe-meta">在日历确认实穿后才计入穿次。</p>
+        </div>
       </section>
 
       <section className="card wardrobe-panel" aria-labelledby="wardrobe-spend">
@@ -143,10 +148,11 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const [selectedOutfitDate, setSelectedOutfitDate] = useState(today);
-  const [calendarResetKey, setCalendarResetKey] = useState(0);
+  const [archived, setArchived] = useState(false);
+  const library = archived ? store.archivedItems : store.items;
   const photoRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const activeItem = editor && 'itemId' in editor ? store.items.find(({ id }) => id === editor.itemId) : undefined;
+  const activeItem = editor && 'itemId' in editor ? [...store.items, ...store.archivedItems].find(({ id }) => id === editor.itemId) : undefined;
 
   const suggestedItems = useMemo(() => {
     const byId = new Map(store.items.map((item) => [item.id, item]));
@@ -156,18 +162,11 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
     });
   }, [store.items, store.suggestion.itemIds]);
 
-  const alreadySavedToday = suggestedItems.length > 0 && store.outfits.some(({ date, itemIds }) =>
-    date === today
+  const alreadySavedTemplate = suggestedItems.length > 0 && store.outfits.some(({ date, itemIds }) =>
+    !date
     && itemIds.length === suggestedItems.length
     && suggestedItems.every(({ id }) => itemIds.includes(id)),
   );
-
-  async function handleSaveSuggestion() {
-    if (await store.saveSuggestion(today)) {
-      setSelectedOutfitDate(today);
-      setCalendarResetKey((count) => count + 1);
-    }
-  }
 
   useEffect(() => {
     function receiveBookmark() {
@@ -189,12 +188,12 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
 
   const visible = useMemo(() => {
     const words = query.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return store.items.filter((item) => {
+    return library.filter((item) => {
       if (category !== '全部' && item.category !== category) return false;
       const labels = [item.name, item.category, item.color, item.season, item.occasion].join(' ').normalize('NFKC').toLowerCase();
       return words.every((word) => labels.includes(word));
     }).sort((a, b) => (sort === 'wears' ? b.wears - a.wears : 0) || b.createdAt.localeCompare(a.createdAt));
-  }, [category, query, sort, store.items]);
+  }, [category, query, sort, library]);
 
   async function onPhotos(files: FileList | null) {
     if (!files?.length) return;
@@ -222,6 +221,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
 
   function showNewItems() {
     resetFilters();
+    setArchived(false);
     setSort('new');
   }
 
@@ -252,8 +252,12 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
                 <span>{store.items.length} 件单品</span>
                 <span aria-hidden="true">·</span>
                 <a className="wardrobe-cal-jump" href="#wardrobe-saved">
-                  <Icon name="calendar" />{store.outfits.length} 套穿搭日历
+                  <Icon name="calendar" />穿搭日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
                 </a>
+                <span aria-hidden="true">·</span>
+                <button type="button" className="btn-text" aria-pressed={archived} onClick={() => { resetFilters(); setArchived(!archived); }}>
+                  {archived ? '返回单品库' : `已归档 (${store.archivedItems.length})`}
+                </button>
               </p>
             )}
           </div>
@@ -273,7 +277,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
         <div className="wardrobe-layout">
           <section aria-labelledby="wardrobe-library">
             <div className="wardrobe-toolbar">
-              <h2 id="wardrobe-library">单品库</h2>
+              <h2 id="wardrobe-library">{archived ? '已归档单品' : '单品库'}</h2>
               <div className="wardrobe-facets" role="group" aria-label="单品分类">
                 {filters.map((filter) => (
                   <button type="button" key={filter} aria-pressed={category === filter} onClick={() => setCategory(filter)}>{filter}</button>
@@ -296,7 +300,9 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
               </div>
             </div>
             <div className="wardrobe-sr" role="status">{store.source !== 'loading' && `显示 ${visible.length} 件单品`}</div>
-            {store.source === 'loading' ? <p className="wardrobe-panel-empty">正在读取衣橱…</p> : store.items.length === 0 ? (
+            {store.source === 'loading' ? <p className="wardrobe-panel-empty">正在读取衣橱…</p> : archived && !library.length ? (
+              <div className="card"><Empty title="暂无归档单品" desc="归档后仍可查看历史穿搭，随时可以恢复在穿。" /></div>
+            ) : !library.length ? (
               <div className="card">
                 <Empty title="衣橱还是空的" desc="选一张或多张衣物照片，核对识别结果后入库。也可以手动添加。" action={(
                   <><button type="button" className="btn" disabled={reading} onClick={() => setEditor({ draft: 'new' })}>添加单品</button>{photoButton()}</>
@@ -315,16 +321,13 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
           <WardrobeSidebar
             onOpenItem={(itemId) => setEditor({ itemId })}
             suggestedItems={suggestedItems}
-            alreadySaved={alreadySavedToday}
-            onSaveSuggestion={() => { void handleSaveSuggestion(); }}
+            alreadySaved={alreadySavedTemplate}
+            onSaveSuggestion={() => { void store.saveSuggestion(); }}
           />
         </div>
 
         <WardrobeCalendar
-          key={calendarResetKey}
           onOpenItem={(itemId) => setEditor({ itemId })}
-          alreadySavedToday={alreadySavedToday}
-          suggestedCount={suggestedItems.length}
           selectedDate={selectedOutfitDate}
           onSelectDate={setSelectedOutfitDate}
         />

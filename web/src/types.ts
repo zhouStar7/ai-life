@@ -71,6 +71,28 @@ export interface Outfit {
   note?: string;
 }
 
+export interface OutfitPlan {
+  id: string;
+  date: string;
+  title: string;
+  itemIds: string[];
+  occasion?: string;
+  source?: string;
+  tripId?: string | null;
+  weatherSummary?: string;
+}
+
+export interface WearLog {
+  id: string;
+  date: string;
+  itemIds: string[];
+  confirmed: boolean;
+  photo?: string;
+  occasion?: string;
+  note?: string;
+  weatherSnapshot?: string | null;
+}
+
 export interface OutfitSuggestion {
   title: string;
   reason: string;

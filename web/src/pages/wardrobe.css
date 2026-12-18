@@ -1092,3 +1092,19 @@
   .wardrobe-item-sheet .modal { animation: none; }
   .outfit-day { transition: none; }
 }
+
+.wardrobe-plan-summary {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 12px;
+  padding-top: 12px;
+  font-size: 14px;
+}
+.wardrobe-head-meta .btn-text { font-size: inherit; padding: 0; }
+.outfit-day-switcher button, .outfit-detail-title h3 { overflow-wrap: anywhere; }
+
+.modal:has(.outfit-form) { max-height: min(94dvh, 880px); }
+.modal .outfit-form { gap: 10px; }
+.modal .outfit-form .modal-actions { margin-top: 0; }
+.outfit-form > .wardrobe-facets { justify-self: start; }

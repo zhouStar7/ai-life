@@ -52,7 +52,7 @@ test('outfit plan uses the closet, prefers rarely worn pieces, and rotates', () 
   const first = planOutfit(SEED_ITEMS, 0, true, '22°C 多云');
   assert.deepEqual(first.itemIds, ['w1', 'w6', 'w5']);
   assert.match(first.reason, /22°C 多云/);
-  assert.match(first.reason, /久未穿着：碎花半身裙/);
+  assert.match(first.reason, /实穿记录较少：碎花半身裙/);
   const second = planOutfit(SEED_ITEMS, 1, true, '22°C 多云');
   assert.deepEqual(second.itemIds, ['w1', 'w6', 'w4']);
   assert.notDeepEqual(second.itemIds, first.itemIds);
@@ -97,12 +97,12 @@ test('suggestion and order drafts stay on the closet without a model', async () 
   assert.equal(blocked.body.error, 'model_unavailable');
 
   const suggested = await json('/api/wardrobe/suggestion');
-  assert.deepEqual(suggested.body.itemIds, ['w1', 'w6', 'w5']);
-  assert.match(suggested.body.reason, /久未穿着/);
+  assert.deepEqual(suggested.body.itemIds, ['w1', 'w2', 'w4']);
+  assert.match(suggested.body.reason, /实穿记录较少/);
   const refreshed = await json('/api/wardrobe/suggestion/refresh', { method: 'POST' });
   assert.equal(refreshed.status, 200);
   const next = await json('/api/wardrobe/suggestion');
-  assert.deepEqual(next.body.itemIds, ['w1', 'w6', 'w4']);
+  assert.deepEqual(next.body.itemIds, ['w1', 'w2', 'w5']);
 
   const order = await json('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ text: '深蓝直筒牛仔裤\n白色运动鞋' }) });
   assert.equal(order.status, 200);
@@ -294,7 +294,8 @@ test('configured model uses closet IDs and falls back when no valid choice is re
     assert.equal((await json('/api/wardrobe/suggestion/adopt', payload)).body.adopted, true);
     assert.equal((await json('/api/wardrobe/suggestion/adopt', payload)).body.adopted, false);
     const updated = await db.wardrobeItem.findMany({ where: { id: { in: body.itemIds } }, orderBy: { id: 'asc' } });
-    assert.deepEqual(updated.map((item) => item.wears), before.map((item) => item.wears + 1));
+    assert.equal(await db.outfitPlan.count({ where: { source: 'suggestion' } }), 1);
+    assert.deepEqual(updated.map((item) => item.wears), before.map((item) => item.wears));
   } finally {
     provider.close();
     await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
@@ -368,4 +369,103 @@ test('daily outfits support dates, private OOTD photos, editing, and deletion cl
   assert.equal(removedSnap.outfits.some((row: { id: string }) => row.id === saved.id), false);
   assert.equal((await app.request(saved.photo, { headers: { cookie: owner } })).status, 404);
   assert.equal(await db.wardrobePhoto.count(), 0);
+});
+
+test('plans, templates and confirmed daily wear have independent lifecycles', async () => {
+  const date = '2026-09-18';
+  const otherDate = '2026-09-19';
+  const plans = '/api/wardrobe/plans';
+  const logs = '/api/wardrobe/wear-logs';
+  const write = (url: string, data: unknown, method = 'POST') => json(url, { method, body: JSON.stringify(data) });
+  const counts = async () => (await db.wardrobeItem.findMany({
+    where: { id: { in: ['w1', 'w2'] } }, orderBy: { id: 'asc' },
+  })).map(row => row.wears);
+  const itemIds = ['w1', 'w2'];
+  const template = await write('/api/outfits', { name: '两件套', itemIds, favorite: true });
+  const saved = await db.outfit.findUniqueOrThrow({ where: { id: template.body.id } });
+  assert.equal(saved.date, '');
+  const applied = await write(`/api/outfits/${saved.id}/apply`, { date });
+  assert.equal(applied.status, 200);
+  assert.equal((await json(`${plans}?date=${date}`)).body.length, 1);
+  const plan = await write(plans, { date, itemIds: ['w1'], title: '备用' });
+  assert.equal((await json(`${plans}?date=${date}`)).body.length, 2);
+  assert.equal((await write(`${plans}/${plan.body.id}`, { date: otherDate }, 'PATCH')).status, 200);
+  assert.equal((await write(`${plans}/${plan.body.id}`, {}, 'DELETE')).status, 200);
+  assert.equal((await write(plans, { date: '2026-02-29', itemIds })).status, 400);
+  assert.equal((await write(logs, { date, itemIds, confirmed: 'true' })).status, 400);
+  const draft = await write(logs, { date, itemIds });
+  const draftUrl = `${logs}/${draft.body.id}`;
+  assert.deepEqual(await counts(), [0, 0]);
+  assert.equal((await write(draftUrl, { confirmed: true }, 'PATCH')).status, 200);
+  const second = await write(logs, { date, itemIds: ['w1', 'w1'], confirmed: true });
+  assert.deepEqual(await counts(), [1, 1]);
+  await write(draftUrl, { date: otherDate }, 'PATCH');
+  assert.deepEqual(await counts(), [2, 1]);
+  await write(draftUrl, { itemIds: ['w2'] }, 'PATCH');
+  assert.deepEqual(await counts(), [1, 1]);
+  await seedIfEmpty(db);
+  assert.deepEqual(await counts(), [1, 1]);
+  assert.equal((await db.wardrobeItem.findUniqueOrThrow({ where: { id: 'w1' } })).legacyWears, 12);
+  await write(draftUrl, { confirmed: false }, 'PATCH');
+  assert.deepEqual(await counts(), [1, 0]);
+  await write(`${logs}/${second.body.id}`, {}, 'DELETE');
+  assert.deepEqual(await counts(), [0, 0]);
+  assert.equal((await json(`${logs}?date=${date}`)).body.length, 0);
+  assert.deepEqual(await db.outfit.findUnique({ where: { id: saved.id } }), saved);
+});
+
+test('archive protects each kind of reference and its private media, with isolated restore and force deletion', async () => {
+  const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=';
+  const owner = `ailife=${await openSession(db, 'local')}`;
+  const peer = `ailife=${await openSession(db, 'wardrobe-peer')}`;
+  const app = createApp(db, { auth: true });
+  const write = (url: string, data: unknown, method = 'POST', cookie = owner) => app.request(url, {
+    method, headers: { cookie, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
+    body: JSON.stringify(data),
+  });
+  const read = (url: string, cookie = owner) => app.request(url, { headers: { cookie } });
+  const date = '2026-06-05';
+  for (const resource of ['/api/wardrobe/wear-logs', '/api/wardrobe/plans', '/api/outfits']) {
+    const name = '归档测试' + resource;
+    const created = await (await write('/api/items', { name, color: '白', category: '上衣', cover: photo })).json();
+    const item = created.snapshot.items.find((row: { name: string }) => row.name === name);
+    const url = `/api/items/${item.id}`;
+    const wear = resource.endsWith('wear-logs');
+    const data = { date, itemIds: [item.id], ...(wear && { confirmed: true, photo }) };
+    assert.equal((await write(resource, data, 'POST', peer)).status, 400);
+    const { id, snapshot } = await (await write(resource, data)).json();
+    assert.ok(id);
+    const recordUrl = `${resource}/${id}`;
+    assert.equal((await write(recordUrl, {}, 'PATCH', peer)).status, 404);
+    assert.equal((await write(recordUrl, {}, 'DELETE', peer)).status, 404);
+    const hidden = (await (await write(url + '?force=true', {}, 'DELETE')).json()).snapshot;
+    assert.equal(hidden.items.some((row: { id: string }) => row.id === item.id), false);
+    const archived = hidden.archivedItems.find((row: { id: string }) => row.id === item.id);
+    assert.equal(archived.name, name);
+    assert.equal(archived.cover, item.cover);
+    assert.equal(archived.wears, wear ? 1 : 0);
+    assert.ok(archived.archivedAt);
+    assert.equal((await read(archived.cover)).status, 200);
+    assert.equal((await read(archived.cover, peer)).status, 404);
+    assert.deepEqual(await (await read('/api/items?archived=true', peer)).json(), []);
+    assert.equal((await write('/api/wardrobe/suggestion/adopt', data)).status, 400);
+    assert.equal((await write(url, { status: 'wearing' }, 'PATCH', peer)).status, 404);
+    if (wear) {
+      const image = snapshot.wearLogs.find((row: { id: string }) => row.id === id).photo;
+      assert.equal((await read(image)).headers.get('cache-control'), 'private, no-store');
+      assert.equal((await read(image, peer)).status, 404);
+      assert.equal((await write(recordUrl, { ...data, photo: image, note: '保留归档关联' }, 'PATCH')).status, 200);
+      assert.equal((await write(recordUrl, {}, 'DELETE')).status, 200);
+      assert.equal((await read(image)).status, 404);
+      assert.equal((await db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } })).wears, 0);
+    } else {
+      assert.equal((await write(recordUrl, {}, 'DELETE')).status, 200);
+    }
+    const restored = (await (await write(url, { status: 'wearing' }, 'PATCH')).json()).snapshot;
+    assert.equal(restored.items.find((row: { id: string }) => row.id === item.id).archivedAt, null);
+    assert.equal((await write(url, {}, 'DELETE')).status, 200);
+    assert.equal((await read(item.cover)).status, 200);
+    assert.equal((await write(url + '?force=true', {}, 'DELETE')).status, 200);
+    assert.equal((await read(item.cover)).status, 404);
+  }
 });

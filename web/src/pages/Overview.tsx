@@ -61,6 +61,9 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
     .map((item) => ({ item, info: pantryExpiryInfo(item.expiresAt, today, item.remindDaysBefore) }))
     .filter(({ info }) => info.status === 'expired' || info.status === 'expiring_soon');
 
+  const todayPlans = store.outfitPlans.filter(plan => plan.date === today);
+  const wardrobe = [...store.items, ...store.archivedItems];
+  const plannedItems = todayPlans[0]?.itemIds.map(id => wardrobe.find(item => item.id === id)?.name).filter(Boolean);
   const tips = [
     ...(expiringPantry.length > 0 ? [{
       id: 'pantry-expiry',
@@ -75,7 +78,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
       icon: 'wardrobe' as const,
       title: store.weatherOn ? `今天 ${store.weatherLabel}，有一套通勤穿搭` : '天气暂时拿不到，先按通勤场合穿',
       detail: store.suggestion.title,
-      done: store.adoptedTips.includes('outfit') || store.outfitAdopted,
+      done: store.outfitAdopted,
       action: async () => { if (await store.adoptOutfitSuggestion()) navigate('/wardrobe'); },
     },
     {
@@ -133,15 +136,15 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
         <button type="button" className="today-note" onClick={() => navigate('/wardrobe')} aria-label="查看今日穿搭">
           <span className="today-note-head"><span>今日穿搭</span><Icon name="wardrobe" /></span>
           <strong>{store.weatherOn ? store.weatherLabel : '按今天的场合穿'}</strong>
-          <span className="today-note-outfit">{store.suggestion.title.split(' · ').map((item, index) => <span key={`${index}-${item}`}>{item}</span>)}</span>
-          <span className="today-note-footer">{store.outfitAdopted ? '已采纳这套穿搭' : '去衣橱看看'}<span aria-hidden="true">→</span></span>
+          <span className="today-note-outfit">{(plannedItems ?? store.suggestion.title.split(' · ')).map((item, index) => <span key={`${index}-${item}`}>{item}</span>)}</span>
+          <span className="today-note-footer">{todayPlans.length ? `今日计划 · ${todayPlans.length} 套` : '去衣橱看看'}<span aria-hidden="true">→</span></span>
         </button>
       </section>
       <section className="grid-4 overview-modules" aria-label="生活概览">
         <button type="button" className="card stat link-card life-wardrobe" onClick={() => navigate('/wardrobe')}>
           <span className="module-top"><span className="module-icon"><Icon name="wardrobe" /></span><span>衣橱</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{store.items.length}<small>件单品</small></strong>
-          <span>{store.outfitAdopted ? '今日穿搭已采纳' : '有一套待采纳的穿搭'}</span>
+          <span>{todayPlans.length ? `今日有 ${todayPlans.length} 套穿搭计划` : '有一套待采纳的穿搭'}</span>
         </button>
         <button type="button" className="card stat link-card life-diet" onClick={() => navigate('/diet')}>
           <span className="module-top"><span className="module-icon"><Icon name="diet" /></span><span>饮食</span><span className="module-arrow" aria-hidden="true">→</span></span>
@@ -190,7 +193,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
                 <strong>{tip.title}</strong>
                 <p className="muted">{tip.detail}</p>
               </div>
-              <button type="button" className="btn small" disabled={tip.done} onClick={tip.action}>{tip.done ? '已采纳' : '采纳'}</button>
+              <button type="button" className="btn small" disabled={tip.done} onClick={tip.action}>{tip.id === 'outfit' ? (tip.done ? '已加入计划' : '加入今日计划') : tip.done ? '已采纳' : '采纳'}</button>
             </div>
           ))}
         </article>

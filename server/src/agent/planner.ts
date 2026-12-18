@@ -1,3 +1,5 @@
+import { outfitTargetDate } from '../../../shared/wardrobe.js';
+import { localDate } from '../localDate.js';
 import { crossActions, parseActions, ROUTES, type Action } from './actions.js';
 import { intentHref, intentKey, routeIntent, type Intent } from './router.js';
 
@@ -35,7 +37,7 @@ export function fallbackPlan(text: string, adoptedTips: string[]): ArrangeResult
     lines: DEFAULT_LINES[intent],
     href: intentHref(intent),
     actions,
-    adopted: adoptedTips.includes(key),
+    adopted: !actions.some(action => action.type === 'adopt_outfit') && adoptedTips.includes(key),
   };
 }
 
@@ -44,7 +46,9 @@ export function planFromModel(text: string, content: string, adoptedTips: string
   const parsed = extract(content);
   const modelActions = parseActions(parsed?.actions);
   const demoFallback = demo && intent === 'cross' && !coversCross(modelActions);
-  const actions = demoFallback ? crossActions() : modelActions;
+  const actions = (demoFallback ? crossActions() : modelActions).map(action =>
+    action.type === 'adopt_outfit' && !action.date ? { ...action, date: outfitTargetDate(text, localDate()) } : action,
+  );
   const href = typeof parsed?.href === 'string' && ROUTES.includes(parsed.href) ? parsed.href : intentHref(intent);
   const lines = normalizeLines(parsed?.lines);
   const key = intentKey(intent);
@@ -54,7 +58,7 @@ export function planFromModel(text: string, content: string, adoptedTips: string
     lines: lines.length > 0 ? lines : demoFallback ? DEFAULT_LINES[intent] : ['暂无可展示的建议。'],
     href,
     actions,
-    adopted: adoptedTips.includes(key),
+    adopted: !actions.some(action => action.type === 'adopt_outfit') && adoptedTips.includes(key),
   };
 }
 

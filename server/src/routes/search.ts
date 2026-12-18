@@ -7,7 +7,7 @@ export function registerSearch(app: Hono, db: PrismaClient) {
     const q = (c.req.query('q') ?? '').trim().toLowerCase();
     if (!q) return c.json([]);
     const [items, recipes, devices, trips] = await Promise.all([
-      db.wardrobeItem.findMany(),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } }),
       db.recipe.findMany(),
       db.device.findMany(),
       db.trip.findMany(),

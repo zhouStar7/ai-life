@@ -1,3 +1,4 @@
+import { adoptPlan } from '../wardrobeRecords.js';
 import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { yuanToCents } from '../money.js';
@@ -12,17 +13,25 @@ import type { Action } from './actions.js';
 
 type ActionResult = { type: Action['type']; status: 'done' | 'skipped'; error?: string };
 
-export async function adopt(db: PrismaClient, key: string | undefined, actions: Action[] | undefined, demo: boolean) {
+export async function adopt(db: PrismaClient, key: string | undefined, actions: Action[] | undefined, demo: boolean, outfitDate = localDate()) {
   const memberId = currentMemberId();
   const results = await db.$transaction(async (tx) => {
     const state = await tx.memberState.findUniqueOrThrow({ where: { memberId } });
     const tips = new Set(readJson<string[]>(state.adoptedTips, []));
     const batch = actions ?? await preset(tx, key, state.suggestionIndex);
-    let { outfitAdopted, activeTripId } = state;
+    let { activeTripId } = state;
     const results: ActionResult[] = [];
     for (const action of batch) {
       if (action.type === 'apply_scene' || action.type === 'control_home' || action.type === 'trigger_script') {
         results.push({ type: action.type, status: 'skipped', error: 'confirmation_required' });
+        continue;
+      }
+      if (action.type === 'adopt_outfit') {
+        const plan = await adoptPlan(tx, {
+          itemIds: action.itemIds, date: action.date ?? outfitDate, source: key === 'voice' ? 'voice' : 'agent',
+          title: action.title || 'AI 穿搭',
+        });
+        results.push({ type: action.type, status: plan?.adopted ? 'done' : 'skipped', ...(!plan && { error: 'invalid_outfit' }) });
         continue;
       }
       const fingerprint = createHash('sha256').update(`${memberId}\n${key ?? ''}\n${JSON.stringify(action)}`).digest('hex');
@@ -31,7 +40,6 @@ export async function adopt(db: PrismaClient, key: string | undefined, actions: 
         continue;
       }
       const applied = await applyAction(tx, action, demo ? null : memberId);
-      if (applied && action.type === 'adopt_outfit') { outfitAdopted = true; tips.add('outfit'); }
       if (applied && action.type === 'add_meal' && (key === 'protein' || action.name.includes('鸡胸'))) tips.add('protein');
       if (applied && action.type === 'append_packing') { activeTripId = action.tripId; tips.add('prep'); }
       if (applied && action.type === 'handle_alert' && action.id === 'a-filter') tips.add('filter');
@@ -40,8 +48,8 @@ export async function adopt(db: PrismaClient, key: string | undefined, actions: 
       results.push({ type: action.type, status });
     }
     if (results.some((item) => item.status === 'done')) {
-      if (key) tips.add(key);
-      await tx.memberState.update({ where: { memberId }, data: { adoptedTips: JSON.stringify([...tips]), outfitAdopted, activeTripId } });
+      if (key && key !== 'outfit' && key !== 'voice') tips.add(key);
+      await tx.memberState.update({ where: { memberId }, data: { adoptedTips: JSON.stringify([...tips]), activeTripId } });
     }
     return results;
   });
@@ -56,7 +64,7 @@ function actionId(prefix: string, id: string | undefined, memberId: string | nul
 
 async function applyAction(
   tx: Prisma.TransactionClient,
-  action: Exclude<Action, { type: 'apply_scene' | 'control_home' | 'trigger_script' }>,
+  action: Exclude<Action, { type: 'adopt_outfit' | 'apply_scene' | 'control_home' | 'trigger_script' }>,
   memberId: string | null,
 ) {
   if (action.type === 'add_shopping_item') {
@@ -77,13 +85,6 @@ async function applyAction(
         status: 'need_buy',
       },
     });
-    return true;
-  }
-  if (action.type === 'adopt_outfit') {
-    const ids = [...new Set(action.itemIds)];
-    const items = await tx.wardrobeItem.count({ where: { id: { in: ids } } });
-    if (!ids.length || items !== ids.length) return false;
-    await tx.wardrobeItem.updateMany({ where: { id: { in: ids } }, data: { wears: { increment: 1 } } });
     return true;
   }
   if (action.type === 'add_meal') {
@@ -119,7 +120,7 @@ async function applyAction(
 async function preset(db: Prisma.TransactionClient, key: string | undefined, suggestionIndex: number): Promise<Action[]> {
   if (key === 'outfit') {
     const [items, session] = await Promise.all([
-      db.wardrobeItem.findMany(),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } }),
       db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
     ]);
     return [{ type: 'adopt_outfit', itemIds: planOutfit(items, suggestionIndex, session.weatherOn, session.weatherLabel).itemIds }];
