@@ -1,3 +1,4 @@
+import type { WeatherDraft, WeatherReport, WeatherSettings } from '../../shared/weather';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { api, ApiError, errorDetail, mutationKey } from './api/client';
@@ -63,6 +64,11 @@ import type {
 
 type Source = 'loading' | 'api' | 'cached' | 'offline' | 'demo';
 
+const emptyImageModel = { configured: false, baseUrl: '', model: '', useSameEndpoint: true };
+const defaultWeather: WeatherSettings = { configured: false, apiHost: '', provider: 'open-meteo' };
+export type ModelConnection = { baseUrl: string; model: string; apiKey: string };
+export type ModelSettingsDraft = ModelConnection & { imageModel: ModelConnection & { useSameEndpoint: boolean } };
+
 interface StoreValue {
   source: Source;
   offlineViewer: boolean;
@@ -72,7 +78,8 @@ interface StoreValue {
   saving: boolean;
   writeMessage: string;
   reconnect: () => Promise<boolean>;
-  refreshWeather: (city: string) => Promise<boolean>;
+  refreshWeather: (city: string) => Promise<WeatherReport | undefined>;
+  setWeather: (input: WeatherDraft) => Promise<boolean>;
   items: WardrobeItem[];
   outfits: Outfit[];
   archivedItems: WardrobeItem[];
@@ -192,7 +199,7 @@ interface StoreValue {
   executeCrossPlan: (date?: string) => Promise<boolean>;
   markTip: (id: string) => Promise<boolean>;
   adoptActions: (actions: unknown[], key?: string, arrangementId?: string) => Promise<boolean>;
-  setModel: (input: { baseUrl: string; model: string; apiKey: string }) => Promise<boolean>;
+  setModel: (input: ModelSettingsDraft) => Promise<boolean>;
   setHome: (input: { baseUrl: string; token: string }) => Promise<boolean>;
   syncHome: () => Promise<boolean>;
   parseTrip: (text: string) => Promise<ItineraryDraft | null>;
@@ -209,6 +216,8 @@ interface StoreValue {
   weatherSource: string;
   weatherUpdatedAt: string;
   online: boolean;
+  imageModel: typeof emptyImageModel;
+  weatherSettings: WeatherSettings;
   model: { configured: boolean; baseUrl: string; model: string };
   home: HomeLink;
   packingTemplates: PackingTemplate[];
@@ -244,6 +253,8 @@ type RemoteSnapshot = {
   activeScene: SceneName | null;
   activeTripId: string;
   adoptedTips: string[];
+  imageModel: typeof emptyImageModel;
+  weatherSettings: WeatherSettings;
   model: { configured: boolean; baseUrl: string; model: string };
   home: HomeLink;
   packingTemplates?: PackingTemplate[];
@@ -324,6 +335,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     sourceRef.current = next;
     setSource(next);
   }
+  const [imageModel, setImageModel] = useState(emptyImageModel);
+  const [weatherSettings, setWeatherSettings] = useState(defaultWeather);
   const [model, setModelState] = useState({ configured: false, baseUrl: '', model: '' });
   const [home, setHomeState] = useState<HomeLink>({
     configured: false,
@@ -367,6 +380,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setActiveTripId(snapshot.activeTripId || '');
     setAdoptedTips(snapshot.adoptedTips);
     setModelState(snapshot.model);
+    setImageModel(snapshot.imageModel ?? emptyImageModel);
+    setWeatherSettings(snapshot.weatherSettings ?? defaultWeather);
     setHomeState({
       configured: snapshot.home?.configured ?? false,
       baseUrl: snapshot.home?.baseUrl || 'http://192.168.0.111:8123',
@@ -506,6 +521,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   }
 
   type WriteResponse = {
+    report?: WeatherReport;
     snapshot: RemoteSnapshot;
     imported?: number;
     receipt?: BillImportReceipt;
@@ -706,7 +722,14 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     online: source === 'api',
     source, offlineViewer, cacheMemberId, cacheSession, demoMode, saving, writeMessage, reconnect,
     ...weatherInfo,
-    refreshWeather: (city) => commit('/api/weather/refresh', { method: 'POST', body: JSON.stringify({ city }) }),
+    weatherSettings,
+    imageModel,
+    setWeather: input => commit('/api/weather', { method: 'PUT', body: JSON.stringify(input) }),
+    refreshWeather: async city => {
+      let report: WeatherReport | undefined;
+      await commit('/api/weather/refresh', { method: 'POST', body: JSON.stringify({ city }) }, undefined, body => { report = body.report; });
+      return report;
+    },
     model,
     home,
     packingTemplates,

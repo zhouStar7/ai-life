@@ -710,18 +710,18 @@ test('personal workspace daily use in Chrome', async (t) => {
     assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth));
     assert.deepEqual(requests, ['list']);
 
-    await panel.getByRole('button', { name: '测试文字能力' }).click();
-    await panel.getByText('文字测试通过').waitFor();
-    await panel.getByRole('button', { name: '测试图片能力' }).click();
-    await panel.getByText(/图片测试失败.*额度/).waitFor();
-    assert.equal(await panel.getByText('文字测试通过').count(), 1);
+    await panel.getByRole('button', { name: '测试文本能力' }).click();
+    await panel.getByText('文本测试通过').waitFor();
+    await panel.getByRole('button', { name: '测试识图能力' }).click();
+    await panel.getByText(/识图测试失败.*额度/).waitFor();
+    assert.equal(await panel.getByText('文本测试通过').count(), 1);
     assert.equal((await snapshot()).model.configured, false);
 
     await panel.getByRole('button', { name: '手动输入模型 ID' }).click();
     const manualId = panel.getByLabel('模型 ID', { exact: true });
     await manualId.fill('custom/model');
-    await panel.getByText('文字未测试').waitFor();
-    await panel.getByText('图片未测试').waitFor();
+    await panel.getByText('文本未测试').waitFor();
+    await panel.getByText('识图未测试').waitFor();
     await panel.getByLabel('API Key（选填）').fill('browser-test-key');
     await panel.getByText('当前修改尚未保存。').waitFor();
     await save.click();
@@ -740,5 +740,50 @@ test('personal workspace daily use in Chrome', async (t) => {
     await panel.getByText(/当前模型.*unknown.*图片能力未知/).waitFor();
     assert.deepEqual(requests, ['list', 'text', 'image', 'list']);
     assert.equal((await snapshot()).model.model, 'custom/model');
+
+    const imageId = panel.getByLabel('生图模型 ID', { exact: true });
+    await imageId.fill('image-test');
+    await panel.getByRole('button', { name: '测试生图能力' }).click();
+    await panel.getByText(/生图测试通过 · \d+ ms/).waitFor();
+    await panel.getByRole('checkbox', { name: '复用文本模型的地址与密钥' }).uncheck();
+    await panel.getByLabel('生图接口地址').fill('https://image.invalid/v1');
+    const key = panel.getByLabel('生图 API Key（选填）');
+    await key.fill(randomBytes(12).toString('hex'));
+    await panel.getByRole('button', { name: '测试编辑能力' }).click();
+    await panel.getByText(/编辑测试通过 · \d+ ms/).waitFor();
+    assert.deepEqual(requests.slice(-2), ['image_gen', 'image_edit']);
+    await save.click();
+    await panel.getByText('连接已保存。', { exact: true }).waitFor();
+    assert.equal(await key.inputValue(), '');
+    await page.reload();
+    assert.equal(await imageId.inputValue(), 'image-test');
+    assert.equal(await key.inputValue(), '');
+    assert.deepEqual((await snapshot()).imageModel, {
+      baseUrl: 'https://image.invalid/v1', configured: true, model: 'image-test', useSameEndpoint: false,
+    });
+    assert.ok(await panel.evaluate(element => element.scrollWidth <= element.clientWidth));
+  });
+
+  await t.test('weather settings save and clear credentials without returning them', async () => {
+    await page.goto(origin + '/settings');
+    const weather = page.getByRole('article', { name: '天气', exact: true });
+    await weather.getByLabel('天气城市').fill('三亚');
+    await weather.getByLabel('和风天气 API Host').fill('demo.re.qweatherapi.com');
+    const key = weather.getByLabel('和风天气 API Key');
+    await key.fill(randomBytes(12).toString('hex'));
+    const save = weather.getByRole('button', { name: '保存天气设置' });
+    await save.click();
+    await weather.getByText('和风天气', { exact: true }).waitFor();
+    assert.equal(await key.inputValue(), '');
+    await page.reload();
+    assert.equal(await key.inputValue(), '');
+    assert.equal(await weather.getByLabel('天气城市').inputValue(), '三亚');
+    assert.deepEqual((await snapshot()).weatherSettings, {
+      provider: 'qweather', configured: true, apiHost: 'demo.re.qweatherapi.com',
+    });
+    await weather.getByRole('button', { name: '清空和风配置' }).click();
+    await save.click();
+    await weather.getByText('Open-Meteo', { exact: true }).waitFor();
+    assert.ok(await weather.evaluate(element => element.scrollWidth <= element.clientWidth));
   });
 });
