@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { api, ApiError, errorDetail, mutationKey } from './api/client';
 import { loadSnapshot, saveSnapshot } from './api/snapshot';
-import { samePieces, wearCounts } from '../../shared/wardrobe';
+import { normalizeCloset, resolveModelLook, samePieces, wearCounts } from '../../shared/wardrobe';
 import { localDate, useLocalDate } from './localDate';
 import { estimateMeal as estimateMealText, pickRecipe, type MealDraft } from './dietPlan';
 import { HomeConfirmation, type HomePreview, type HomeResult } from './components/HomeConfirmation';
 import { uid } from './format';
-import { planOutfit } from './wardrobePlan';
+import { adviseOutfitRules, planOutfit, planOutfits } from './wardrobePlan';
 import { localOrderPreview, type ImportPreview } from './wardrobeImport';
 import { buildShoppingDiff, inferIngredientCategory, normalizeIngredientName, normalizeUnit } from '../../shared/diet';
 import type { TaobaoProduct } from '../../shared/taobaoImport';
@@ -49,7 +49,10 @@ import type {
   PhotoMealDraft,
   PhotoMealResult,
   Outfit,
+  OutfitAdvice,
+  OutfitCandidate,
   OutfitPlan,
+  PlanOutfitsOptions,
   WearLog,
   Recipe,
   RecipeImportPreview,
@@ -68,6 +71,18 @@ const emptyImageModel = { configured: false, baseUrl: '', model: '', useSameEndp
 const defaultWeather: WeatherSettings = { configured: false, apiHost: '', provider: 'open-meteo' };
 export type ModelConnection = { baseUrl: string; model: string; apiKey: string };
 export type ModelSettingsDraft = ModelConnection & { imageModel: ModelConnection & { useSameEndpoint: boolean } };
+
+export interface OutfitSuggestionsPayload {
+  options: OutfitCandidate[];
+  missingSlots: string[];
+  note: string;
+  source: 'rules' | 'model';
+  weatherOn: boolean;
+  weatherLabel: string;
+  prompt: string;
+  anchorItemId: string | null;
+  excludeItemIds: string[];
+}
 
 interface StoreValue {
   source: Source;
@@ -123,6 +138,8 @@ interface StoreValue {
   saveSuggestion: () => Promise<boolean>;
   adoptOutfitSuggestion: () => Promise<boolean>;
   refreshSuggestion: () => Promise<boolean>;
+  fetchOutfitSuggestions: (options?: PlanOutfitsOptions & { avoidSets?: string[][] }) => Promise<OutfitSuggestionsPayload>;
+  adviseOutfit: (input: { weatherLabel?: string; itemIds: string[]; prompt?: string; occasion?: string; excludeItemIds?: string[]; anchorItemId?: string }) => Promise<OutfitAdvice>;
   toggleWeather: () => Promise<boolean>;
   addMeal: (input: Omit<Meal, 'id'> & { expense?: { amount: number; merchant?: string; subCategory?: string; note?: string } }, shortcutDraftId?: string) => Promise<boolean>;
   estimateMeal: (text: string) => Promise<MealDraft | null>;
@@ -610,8 +627,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     return () => request.abort();
   }, [suggestionKey, avoidIds]);
   const candidate = suggestionKey && remoteSuggestion?.key === suggestionKey ? remoteSuggestion.value : null;
-  const suggestion = candidate?.source === 'model' && candidate.itemIds.length > 0
-    && candidate.itemIds.every((id) => items.some((item) => item.id === id)) ? candidate : localSuggestion;
+  const suggestion = candidate?.source === 'model' && resolveModelLook(
+    candidate.itemIds, new Map(normalizeCloset(items).map(item => [item.id, item])),
+  ) ? candidate : localSuggestion;
   const outfitAdopted = outfitPlans.some(plan => plan.date === today && samePieces(plan.itemIds, suggestion.itemIds));
 
   function toast(message: string) {
@@ -877,6 +895,81 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       }, ({ snapshot }) => {
         setAvoidSuggestion({ index: snapshot.suggestionIndex, ids: suggestion.itemIds });
       });
+    },
+    fetchOutfitSuggestions: async (options = {}) => {
+      const label = options.weatherLabel ?? (weatherOn ? weatherLabel : '');
+      const localFallback = (): OutfitSuggestionsPayload => {
+        const result = planOutfits(items, {
+          index: options.index ?? suggestionIndex,
+          weatherOn: Boolean(label),
+          weatherLabel: label,
+          count: options.count ?? 3,
+          anchorItemId: options.anchorItemId,
+          excludeItemIds: options.excludeItemIds,
+          prompt: options.prompt,
+          occasion: options.occasion,
+          avoid: options.avoid,
+          avoidSets: options.avoidSets,
+        });
+        return {
+          ...result,
+          source: 'rules',
+          weatherOn: Boolean(label),
+          weatherLabel: label,
+          prompt: (options.prompt ?? '').trim(),
+          anchorItemId: options.anchorItemId ?? null,
+          excludeItemIds: options.excludeItemIds ?? [],
+        };
+      };
+      if (sourceRef.current !== 'api') return localFallback();
+      try {
+        const result = await api<OutfitSuggestionsPayload>('/api/wardrobe/suggestions', {
+          method: 'POST',
+          body: JSON.stringify({
+            weatherLabel: label,
+            index: options.index,
+            count: options.count ?? 3,
+            anchorItemId: options.anchorItemId,
+            excludeItemIds: options.excludeItemIds ?? [],
+            prompt: options.prompt ?? '',
+            occasion: options.occasion ?? '',
+            avoidSets: options.avoidSets ?? [],
+          }),
+        }, 35_000);
+        const allowed = new Map(normalizeCloset(items, options.excludeItemIds).map(item => [item.id, item]));
+        if (result.options.some(look => look.source === 'model' &&
+          !resolveModelLook(look.itemIds, allowed, options.anchorItemId))) return localFallback();
+        return result;
+      } catch {
+        return localFallback();
+      }
+    },
+    adviseOutfit: async (input) => {
+      const label = input.weatherLabel ?? (weatherOn ? weatherLabel : '');
+      const localFallback = () => adviseOutfitRules(items, input.itemIds, {
+        weatherOn: Boolean(label),
+        weatherLabel: label,
+        occasion: input.occasion,
+        prompt: input.prompt,
+        excludeItemIds: input.excludeItemIds,
+        anchorItemId: input.anchorItemId,
+      });
+      if (sourceRef.current !== 'api') return localFallback();
+      try {
+        return await api<OutfitAdvice>('/api/wardrobe/advise', {
+          method: 'POST',
+          body: JSON.stringify({
+            weatherLabel: label,
+            itemIds: input.itemIds,
+            prompt: input.prompt ?? '',
+            occasion: input.occasion ?? '',
+            excludeItemIds: input.excludeItemIds ?? [],
+            anchorItemId: input.anchorItemId,
+          }),
+        }, 35_000);
+      } catch {
+        return localFallback();
+      }
     },
     toggleWeather: async () => {
       return commit('/api/session/weather', { method: 'POST' }, () => {

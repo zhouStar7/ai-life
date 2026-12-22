@@ -7,6 +7,8 @@ import { serve } from '@hono/node-server';
 import { PrismaClient } from '@prisma/client';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { adviseOutfit, adviceFromModel, outfitFromModel, outfitsFromModel } from './adapters/outfit.js';
+import { resolveModelLook, adviseOutfitRules, isValidOutfitCombination, planOutfits } from '../../shared/wardrobe.js';
 import { createApp } from './app.js';
 import { openSession } from './auth.js';
 import { ensureMemberData } from './members.js';
@@ -48,14 +50,80 @@ async function json(pathname: string, init?: RequestInit) {
   return { status: response.status, body };
 }
 
-test('outfit plan uses the closet, prefers rarely worn pieces, and rotates', () => {
+test('workbench previews keep constraints local and offer only owned replacements', async () => {
+  const preview = (route: string, input: object) =>
+    json('/api/wardrobe/' + route, { method: 'POST', body: JSON.stringify(input) });
+  const initial = await preview('suggestions', {});
+  assert.equal(initial.status, 200);
+  const looks: string[][] = initial.body.options.map((look: { itemIds: string[] }) => look.itemIds);
+  assert.equal(looks.length, 3);
+  assert.equal(new Set(looks.map(ids => [...ids].sort().join(','))).size, 3);
+  const filtered = await preview('suggestions', {
+    anchorItemId: 'w1', excludeItemIds: ['w5'], prompt: '降温加外套', weatherLabel: '8°C 阴',
+  });
+  assert.equal(filtered.status, 200);
+  assert.ok(filtered.body.options.length);
+  for (const { itemIds } of filtered.body.options) {
+    assert.ok(itemIds.includes('w1') && itemIds.includes('w3') && !itemIds.includes('w5'));
+  }
+  const result = await preview('advise', { itemIds: looks[0], anchorItemId: 'w1' });
+  assert.equal(result.status, 200);
+  assert.deepEqual(Object.keys(result.body.scores).sort(), ['color', 'occasion', 'silhouette', 'weather']);
+  assert.ok(result.body.swaps.length);
+  for (const swap of result.body.swaps) {
+    assert.notEqual(swap.replaceItemId, 'w1');
+    assert.ok(looks[0].includes(swap.replaceItemId));
+    assert.ok(!looks[0].includes(swap.replacementItemId));
+    assert.ok(SEED_ITEMS.some(item => item.id === swap.replacementItemId));
+  }
+  assert.equal((await preview('advise', { itemIds: ['not-owned'] })).status, 400);
+  assert.deepEqual((await preview('suggestions', {})).body.options, initial.body.options);
+});
+
+test('invalid advice looks fail before model or fallback', async t => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  const baseUrl = 'https://model.example/v1';
+  t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    if (!String(url).startsWith(baseUrl)) return original(url, init);
+    calls++;
+    const content = JSON.stringify({ scores: { color: { comment: '协调' } } });
+    return Promise.resolve(Response.json({ choices: [{ message: { content } }] }));
+  });
+  try {
+    for (const config of [null, { baseUrl, model: 'test', apiKey: '' }]) {
+      await db.profile.update({ where: { id: 'local' }, data: { modelBase: config?.baseUrl ?? '' } });
+      for (const input of [
+        { itemIds: ['w5'], excludeItemIds: [] },
+        { itemIds: ['w1', 'w2', 'w5'], excludeItemIds: ['w5'] },
+      ]) {
+        assert.equal((await json('/api/wardrobe/advise', { method: 'POST', body: JSON.stringify(input) })).status, 400);
+        await assert.rejects(adviseOutfit(config, SEED_ITEMS, input.itemIds, input), /Invalid outfit/);
+        assert.equal(calls, 0);
+      }
+    }
+    const valid = await adviseOutfit({ baseUrl, model: 'test', apiKey: '' }, SEED_ITEMS, ['w1', 'w2', 'w5']);
+    assert.equal(valid.source, 'model');
+    assert.equal(calls, 1);
+  } finally {
+    await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
+  }
+});
+
+function assertRotation(ids: string[], first: string[]) {
+  assert.ok(ids.length > 0);
+  assert.ok(resolveModelLook(ids, new Map(SEED_ITEMS.map(item => [item.id, item]))));
+  assert.notDeepEqual([...ids].sort(), [...first].sort());
+}
+
+test('outfit plan uses the closet, ignores wear frequency, and rotates', () => {
   const first = planOutfit(SEED_ITEMS, 0, true, '22°C 多云');
-  assert.deepEqual(first.itemIds, ['w1', 'w6', 'w5']);
+  assert.deepEqual(first.itemIds, ['w1', 'w2', 'w5']);
   assert.match(first.reason, /22°C 多云/);
-  assert.match(first.reason, /实穿记录较少：碎花半身裙/);
+  assert.deepEqual(planOutfit(SEED_ITEMS.map(item => ({ ...item, wears: 100 - item.wears })), 0, true, '22°C 多云').itemIds, first.itemIds);
   const second = planOutfit(SEED_ITEMS, 1, true, '22°C 多云');
-  assert.deepEqual(second.itemIds, ['w1', 'w6', 'w4']);
-  assert.notDeepEqual(second.itemIds, first.itemIds);
+  assertRotation(second.itemIds, first.itemIds);
+  assert.deepEqual(planOutfit(SEED_ITEMS.map(item => ({ ...item, wears: 100 - item.wears })), 1, true, '22°C 多云').itemIds, second.itemIds);
 
   const cold = planOutfit(SEED_ITEMS, 0, true, '8°C 阴');
   assert.ok(cold.itemIds.includes('w3'));
@@ -97,12 +165,14 @@ test('suggestion and order drafts stay on the closet without a model', async () 
   assert.equal(blocked.body.error, 'model_unavailable');
 
   const suggested = await json('/api/wardrobe/suggestion');
-  assert.deepEqual(suggested.body.itemIds, ['w1', 'w2', 'w4']);
-  assert.match(suggested.body.reason, /实穿记录较少/);
+  assert.deepEqual(suggested.body.itemIds, ['w1', 'w2', 'w5']);
+  assert.doesNotMatch(suggested.body.reason, /实穿记录较少/);
   const refreshed = await json('/api/wardrobe/suggestion/refresh', { method: 'POST' });
   assert.equal(refreshed.status, 200);
   const next = await json('/api/wardrobe/suggestion');
-  assert.deepEqual(next.body.itemIds, ['w1', 'w2', 'w5']);
+  assert.equal(next.status, 200);
+  assertRotation(next.body.itemIds, suggested.body.itemIds);
+  assert.doesNotMatch(next.body.reason, /实穿记录较少/);
 
   const order = await json('/api/wardrobe/drafts', { method: 'POST', body: JSON.stringify({ text: '深蓝直筒牛仔裤\n白色运动鞋' }) });
   assert.equal(order.status, 200);
@@ -279,12 +349,14 @@ test('configured model uses closet IDs and falls back when no valid choice is re
     const address = provider.address();
     assert.ok(address && typeof address !== 'string');
     await db.profile.update({ where: { id: 'local' }, data: { modelBase: `http://127.0.0.1:${address.port}/v1` } });
+    assert.equal((await json('/api/wardrobe/suggestion')).body.source, 'rules');
+    modelAnswer = { itemIds: ['w1', 'w2', 'w5'], reason: '完整搭配' };
     const { body } = await json('/api/wardrobe/suggestion');
     assert.equal(body.source, 'model');
-    assert.deepEqual(body.itemIds, ['w1', 'w5']);
+    assert.deepEqual(body.itemIds, ['w1', 'w2', 'w5']);
     assert.match(requestText, /w1/);
     assert.equal(requestText.includes('data:image/'), false);
-    assert.equal((await json('/api/wardrobe/suggestion?avoid=w1&avoid=w5')).body.source, 'rules');
+    assert.equal((await json('/api/wardrobe/suggestion?avoid=w1&avoid=w2&avoid=w5')).body.source, 'rules');
     modelAnswer = { itemIds: ['unknown'], reason: '' };
     const fallback = await json('/api/wardrobe/suggestion');
     assert.equal(fallback.body.source, 'rules');
@@ -468,4 +540,57 @@ test('archive protects each kind of reference and its private media, with isolat
     assert.equal((await write(url + '?force=true', {}, 'DELETE')).status, 200);
     assert.equal((await read(item.cover)).status, 404);
   }
+});
+
+test('dress, cold layers, bags and limited inventory use distinct slots', () => {
+  const [top, pants, coat, shoe] = SEED_ITEMS;
+  const dress = { ...top, category: '连衣裙', name: '长裙', id: 'dress' };
+  const bag = { ...top, category: '包袋', name: '手袋', id: 'bag' };
+  const knit = { ...top, name: '针织毛衣', id: 'knit' };
+  assert.equal(isValidOutfitCombination([dress, pants]), false);
+  assert.equal(isValidOutfitCombination([dress, top]), false);
+  assert.equal(isValidOutfitCombination([dress, bag]), false);
+  assert.equal(isValidOutfitCombination([dress, shoe, bag]), true);
+  const cold = planOutfits([top, knit, pants, coat, shoe], { weatherLabel: '5°C 阴', prompt: '想叠穿' });
+  assert.ok(cold.options.some(look => [top, knit, coat].every(item => look.itemIds.includes(item.id))));
+  const limited = planOutfits([top, { ...shoe, status: 'archived' }]);
+  assert.equal(limited.options.length, 1);
+  assert.deepEqual(limited.options[0].itemIds, [top.id]);
+  assert.ok(limited.options[0].missingSlots.includes('鞋'));
+});
+
+test('model looks are accepted whole or rejected, including incomplete looks', () => {
+  const [top, pants, coat, shoe] = SEED_ITEMS;
+  const ids = [top.id, pants.id, shoe.id];
+  const invalid = [[...ids, 'unknown'], [...ids, coat.id], [...ids, shoe.id], ids.slice(0, 2), [shoe.id]];
+  for (const itemIds of invalid) {
+    assert.equal(outfitFromModel(JSON.stringify({ itemIds }), SEED_ITEMS, undefined, [coat.id]), null);
+  }
+  const outfits = [...invalid, ids].map(itemIds => ({ itemIds }));
+  assert.deepEqual(outfitsFromModel(JSON.stringify({ outfits }), SEED_ITEMS, {
+    excludeItemIds: [coat.id],
+  }).map(look => look.itemIds), [ids]);
+});
+
+test('empty or unusable advice keeps rule attribution', () => {
+  const ids = ['w1', 'w2', 'w5'];
+  const fallback = adviseOutfitRules(SEED_ITEMS, ids);
+  for (const scores of [{}, { color: {} }, { weather: { verdict: '未知', comment: ' ' } }]) {
+    const parsed = adviceFromModel(JSON.stringify({ scores, summary: ' ', swaps: [{}] }), SEED_ITEMS, ids, fallback);
+    assert.equal(parsed, null);
+    assert.equal((parsed ?? fallback).source, 'rules');
+  }
+  assert.equal(adviceFromModel('{"scores":{"color":{"comment":"协调"}}}', SEED_ITEMS, ids, fallback)?.source, 'model');
+});
+
+test('5°C layers pair a base with outerwear and never two heavy sweaters', () => {
+  const [top, pants, coat, shoe] = SEED_ITEMS;
+  const inner = { ...top, name: '保暖打底衫', season: '冬' };
+  const a = { ...inner, id: 'a', name: '长袖厚毛衣' };
+  const b = { ...inner, id: 'b', name: '厚毛衣' };
+  assert.equal(isValidOutfitCombination([a, b, pants, coat, shoe]), false);
+  assert.equal(isValidOutfitCombination([inner, a, pants, coat, shoe]), true);
+  const looks = planOutfits([inner, a, b, pants, coat, shoe], { weatherLabel: '5°C 阴' }).options;
+  assert.ok(looks.some(look => look.itemIds.includes(inner.id) && look.itemIds.includes(coat.id)));
+  assert.ok(looks.every(look => !(look.itemIds.includes(a.id) && look.itemIds.includes(b.id))));
 });

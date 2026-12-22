@@ -60,11 +60,12 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
   );
 }
 
-export function ItemModal({ initial, onClose, onAdded, onRemove }: {
+export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
   initial: WardrobeItem | ClothingDraft | 'new';
   onClose: () => void;
   onAdded?: () => void;
   onRemove?: () => void;
+  onAnchor?: (itemId: string) => void;
 }) {
   const store = useStore();
   const editing = typeof initial === 'object' && 'id' in initial ? initial : null;
@@ -162,6 +163,11 @@ export function ItemModal({ initial, onClose, onAdded, onRemove }: {
             <p className="wardrobe-meta">{archived ? '已归档，历史穿搭与统计仍保留。' : '同一天穿多套，同一单品只计一次。'}{editing.legacyWears ? ' 历史参考含旧采纳次数。' : ''}</p>
             <div className="modal-actions wardrobe-detail-actions">
               {(!archived || !inUse) && <button type="button" className="btn-ghost" onClick={() => setView('remove')}>{removeLabel}</button>}
+              {!archived && onAnchor && (
+                <button type="button" className="btn-ghost" onClick={() => { onAnchor(editing.id); onClose(); }}>
+                  <Icon name="pin" />围绕它搭配
+                </button>
+              )}
               {archived ? (
                 <button type="button" className="btn" disabled={busy} onClick={async () => { if (await store.restoreItem(editing.id)) onClose(); }}>恢复在穿</button>
               ) : <button type="button" className="btn" ref={editButton} onClick={() => startEditing(editing)}>编辑单品</button>}

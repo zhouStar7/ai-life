@@ -2,7 +2,17 @@ export const SPEND_TAGS = ['衣', '食', '住', '行'] as const;
 export type SpendTag = (typeof SPEND_TAGS)[number];
 
 import type { WardrobeCategory, WardrobeStatus } from '../../shared/wardrobe';
-export { CATEGORIES, type WardrobeCategory } from '../../shared/wardrobe';
+export {
+  CATEGORIES,
+  type AdviceScore,
+  type AdviceVerdict,
+  type OutfitAdvice,
+  type OutfitCandidate,
+  type OutfitPlanResult,
+  type OutfitSwapSuggestion,
+  type PlanOutfitsOptions,
+  type WardrobeCategory,
+} from '../../shared/wardrobe';
 
 export const MEAL_SLOTS = ['早餐', '午餐', '晚餐', '加餐'] as const;
 export type MealSlot = (typeof MEAL_SLOTS)[number];

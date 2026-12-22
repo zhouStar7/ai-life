@@ -1,6 +1,12 @@
 import type { ClothingDraft } from './types';
 import { categoryOf } from '../../shared/wardrobe';
-export { planOutfit, similarItems } from '../../shared/wardrobe';
+export {
+  adviseOutfitRules,
+  isValidOutfitCombination,
+  planOutfit,
+  planOutfits,
+  similarItems,
+} from '../../shared/wardrobe';
 
 const COLORS = ['藏青色', '藏青', '深蓝色', '深蓝', '米白色', '米色', '白色', '黑色', '灰色', '红色', '蓝色', '绿色', '棕色', '粉色', '卡其', '碎花'];
 const STYLES = ['通勤', '休闲', '正式', '运动', '约会'];

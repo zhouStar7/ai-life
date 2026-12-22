@@ -1,3 +1,4 @@
+import { OutfitWorkbench } from '../components/OutfitWorkbench';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -58,11 +59,13 @@ function WardrobeCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void
 }
 
 function WardrobeSidebar({
+  onCalendar,
   onOpenItem,
   suggestedItems,
   alreadySaved,
   onSaveSuggestion,
 }: {
+  onCalendar: () => void;
   onOpenItem: (id: string) => void;
   suggestedItems: WardrobeItem[];
   alreadySaved: boolean;
@@ -113,7 +116,7 @@ function WardrobeSidebar({
           </>
         ) : <p className="wardrobe-panel-empty">{store.source === 'loading' ? '正在读取穿搭…' : '添加单品后，就可以在这里查看穿搭。'}</p>}
         <div className="wardrobe-plan-summary">
-          <a className="wardrobe-cal-jump" href="#wardrobe-saved"><Icon name="calendar" />今日计划 · {plans.length} 套</a>
+          <button className="btn-text" onClick={onCalendar}><Icon name="calendar" />今日计划 · {plans.length} 套</button>
           <p className="wardrobe-meta">在日历确认实穿后才计入穿次。</p>
         </div>
       </section>
@@ -138,6 +141,9 @@ function WardrobeSidebar({
 export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null }) {
   const store = useStore();
   const today = useLocalDate();
+  const tabs = ['穿搭', '单品', '日历', '想买'] as const;
+  const [tab, setTab] = useState<typeof tabs[number]>(location.hash === '#wardrobe-saved' ? '日历' : '穿搭');
+  const [anchor, setAnchor] = useState<string | null>(null);
   const [category, setCategory] = useState<Filter>('全部');
   const [sort, setSort] = useState<SortKey>('new');
   const [query, setQuery] = useState('');
@@ -220,6 +226,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   }
 
   function showNewItems() {
+    setTab('单品');
     resetFilters();
     setArchived(false);
     setSort('new');
@@ -238,7 +245,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
       {searchHost && createPortal(
         <div className="shell-search wardrobe-search">
           <Icon name="search" />
-          <input ref={searchRef} aria-label="搜索衣橱" type="search" value={query} placeholder="搜索衣橱（名称、分类、颜色或场合）" onChange={(event) => setQuery(event.target.value)} />
+          <input ref={searchRef} aria-label="搜索衣橱" type="search" value={query} placeholder="搜索衣橱（名称、分类、颜色或场合）" onChange={(event) => { setTab('单品'); setQuery(event.target.value); }} />
           {query && <button type="button" className="wardrobe-icon-button" aria-label="清空搜索" onClick={() => { setQuery(''); focusSearch(); }}><Icon name="close" /></button>}
         </div>,
         searchHost,
@@ -251,11 +258,11 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
               <p className="wardrobe-meta wardrobe-head-meta">
                 <span>{store.items.length} 件单品</span>
                 <span aria-hidden="true">·</span>
-                <a className="wardrobe-cal-jump" href="#wardrobe-saved">
+                <button className="btn-text" onClick={() => setTab('日历')}>
                   <Icon name="calendar" />穿搭日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
-                </a>
+                </button>
                 <span aria-hidden="true">·</span>
-                <button type="button" className="btn-text" aria-pressed={archived} onClick={() => { resetFilters(); setArchived(!archived); }}>
+                <button type="button" className="btn-text" aria-pressed={archived} onClick={() => { setTab('单品'); resetFilters(); setArchived(!archived); }}>
                   {archived ? '返回单品库' : `已归档 (${store.archivedItems.length})`}
                 </button>
               </p>
@@ -268,13 +275,20 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
           </div>
         </header>
         <p id="photo-destination" className="wardrobe-photo-note">照片选取后立即处理。处理位置：{modelDestination(store.model.baseUrl)}。</p>
-        <a className="wardrobe-jump" href="#wardrobe-today">查看今日穿搭 <span aria-hidden="true">↓</span></a>
+        <nav className="closet-tabs" aria-label="衣橱视图">
+          {tabs.map(name => <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); setArchived(false); }}>{name}</button>)}
+        </nav>
+        {tab === '穿搭' && <OutfitWorkbench anchorItemId={anchor} onChangeAnchor={setAnchor}
+          onOpenItem={itemId => setEditor({ itemId })} onGoItems={() => setTab('单品')}
+          onGoCalendar={date => { setSelectedOutfitDate(date); setTab('日历'); }} />}
+        {tab === '想买' && <div className="card"><Empty title="暂无想买的单品" desc="想买清单将在后续版本开放。待购衣物不会参与日常推荐。" /></div>}
+        {tab === '单品' && <a className="wardrobe-jump" href="#wardrobe-today">查看今日穿搭 <span aria-hidden="true">↓</span></a>}
         <input ref={photoRef} hidden type="file" accept="image/*" multiple onChange={(event) => { void onPhotos(event.target.files); }} />
         <div role="status" className="wardrobe-sr">{reading ? '正在识别衣物照片' : ''}</div>
         {photoError && <p className="note wardrobe-notice" role="alert">{photoError}</p>}
         {bookmarkError && <p className="note wardrobe-notice" role="alert">{bookmarkError}</p>}
 
-        <div className="wardrobe-layout">
+        {tab === '单品' && <div className="wardrobe-layout">
           <section aria-labelledby="wardrobe-library">
             <div className="wardrobe-toolbar">
               <h2 id="wardrobe-library">{archived ? '已归档单品' : '单品库'}</h2>
@@ -318,21 +332,21 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
               </div>
             )}
           </section>
-          <WardrobeSidebar
+          <WardrobeSidebar onCalendar={() => setTab('日历')}
             onOpenItem={(itemId) => setEditor({ itemId })}
             suggestedItems={suggestedItems}
             alreadySaved={alreadySavedTemplate}
             onSaveSuggestion={() => { void store.saveSuggestion(); }}
           />
-        </div>
+        </div>}
 
-        <WardrobeCalendar
+        {tab === '日历' && <WardrobeCalendar
           onOpenItem={(itemId) => setEditor({ itemId })}
           selectedDate={selectedOutfitDate}
           onSelectDate={setSelectedOutfitDate}
-        />
+        />}
       </div>
-      {activeItem && <ItemModal key={activeItem.id} initial={activeItem} onClose={() => setEditor(null)} onRemove={() => { setEditor(null); focusSearch(); }} />}
+      {activeItem && <ItemModal key={activeItem.id} initial={activeItem} onAnchor={id => { setAnchor(id); setTab('穿搭'); }} onClose={() => setEditor(null)} onRemove={() => { setEditor(null); focusSearch(); }} />}
       {editor && 'draft' in editor && <ItemModal initial={editor.draft} onClose={() => setEditor(null)} onAdded={showNewItems} />}
       {batch && <BatchModal initial={batch.rows} note={batch.note} onClose={() => setBatch(null)} onAdded={showNewItems} />}
       {order && <OrderModal products={order.products} onClose={() => setOrder(null)} onDrafts={(rows, note) => { setOrder(null); setBatch({ rows, note }); }} />}
