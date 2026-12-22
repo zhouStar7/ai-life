@@ -93,7 +93,9 @@ test('M5 buildShoppingDiff covers all inventory comparison branches and serving 
   assert.equal(byName.get('料酒')?.status, 'need_buy');
 });
 
-test('M5 shopping generate and atomic restock prevent duplicate pantry addition', async () => {
+test('M5 shopping generate and atomic restock prevent duplicate pantry addition', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 6, 12) });
+  t.after(() => t.mock.timers.reset());
   const createdRecipe = await apiJson('/api/recipes', {
     method: 'POST',
     body: JSON.stringify({
