@@ -1,6 +1,20 @@
 import { categoryOf, type WardrobeCategory } from '../../shared/wardrobe.js';
 import { centsToYuan, yuanToCents } from './money.js';
-export { planOutfit, similarItems, type ClosetItem } from '../../shared/wardrobe.js';
+export {
+  adviseOutfitRules,
+  isValidOutfitCombination,
+  planOutfit,
+  planOutfits,
+  similarItems,
+  type AdviceScore,
+  type AdviceVerdict,
+  type ClosetItem,
+  type OutfitAdvice,
+  type OutfitCandidate,
+  type OutfitPlanResult,
+  type OutfitSwapSuggestion,
+  type PlanOutfitsOptions,
+} from '../../shared/wardrobe.js';
 
 export type ClothingDraft = {
   name: string;

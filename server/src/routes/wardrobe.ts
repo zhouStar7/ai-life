@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
-import { suggestOutfit } from '../adapters/outfit.js';
+import { adviseOutfit, resolveAdviceLook, suggestOutfit, suggestOutfits } from '../adapters/outfit.js';
 import { recognizeClothing } from '../adapters/vision.js';
 import { readJson, uid } from '../ids.js';
 import { isLocalDate, localDate } from '../localDate.js';
@@ -328,12 +328,96 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const [state, session, items, profile] = await Promise.all([
       db.memberState.findUniqueOrThrow({ where: { memberId: currentMemberId() } }),
       db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
-      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } }, select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true } }),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } }, select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true, status: true } }),
       db.profile.findUniqueOrThrow({ where: { id: 'local' } }),
     ]);
     const config = profile.modelBase ? { baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName } : null;
+    const rawCount = Number(c.req.query('count'));
+    const count = Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= 6 ? rawCount : 3;
+    const anchorItemId = c.req.query('anchorItemId')?.trim() || undefined;
+    const excludeItemIds = (c.req.queries('excludeItemIds') ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean);
+    const prompt = c.req.query('prompt')?.trim().slice(0, 200) || '';
+    const occasion = c.req.query('occasion')?.trim().slice(0, 40) || '';
     c.header('Cache-Control', 'private, no-store');
-    return c.json(await suggestOutfit(config, items, state.suggestionIndex, session.weatherOn, session.weatherLabel, c.req.queries('avoid') ?? []));
+    return c.json(await suggestOutfit(
+      config,
+      items,
+      state.suggestionIndex,
+      session.weatherOn,
+      session.weatherLabel,
+      c.req.queries('avoid') ?? [],
+      { anchorItemId, excludeItemIds, prompt, occasion, count },
+    ));
+  });
+
+  app.post('/api/wardrobe/suggestions', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'invalid' }, 400);
+    if (body.anchorItemId !== undefined && body.anchorItemId !== null && typeof body.anchorItemId !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.prompt !== undefined && typeof body.prompt !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.occasion !== undefined && typeof body.occasion !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.excludeItemIds !== undefined && (!Array.isArray(body.excludeItemIds) || body.excludeItemIds.some((id: unknown) => typeof id !== 'string'))) {
+      return c.json({ error: 'invalid' }, 400);
+    }
+    if (body.avoidSets !== undefined && (!Array.isArray(body.avoidSets) || body.avoidSets.some((set: unknown) => !Array.isArray(set) || set.some((id: unknown) => typeof id !== 'string')))) {
+      return c.json({ error: 'invalid' }, 400);
+    }
+    const [state, session, items, profile] = await Promise.all([
+      db.memberState.findUniqueOrThrow({ where: { memberId: currentMemberId() } }),
+      db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } }, select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true, status: true } }),
+      db.profile.findUniqueOrThrow({ where: { id: 'local' } }),
+    ]);
+    const weatherLabel = typeof body.weatherLabel === 'string' ? body.weatherLabel.trim().slice(0, 80)
+      : session.weatherOn ? session.weatherLabel : '';
+    const config = profile.modelBase ? { baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName } : null;
+    const rawCount = Number(body.count);
+    const count = Number.isInteger(rawCount) && rawCount >= 1 && rawCount <= 6 ? rawCount : 3;
+    const rawIndex = Number(body.index);
+    const index = Number.isInteger(rawIndex) && rawIndex >= 0 ? rawIndex : state.suggestionIndex;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await suggestOutfits(config, items, {
+      index,
+      weatherOn: Boolean(weatherLabel),
+      weatherLabel,
+      count,
+      anchorItemId: typeof body.anchorItemId === 'string' && body.anchorItemId.trim() ? body.anchorItemId.trim() : undefined,
+      excludeItemIds: readItemIds(body.excludeItemIds),
+      prompt: typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 200) : '',
+      occasion: typeof body.occasion === 'string' ? body.occasion.trim().slice(0, 40) : '',
+      avoidSets: Array.isArray(body.avoidSets) ? body.avoidSets.slice(0, 12) : [],
+    }));
+  });
+
+  app.post('/api/wardrobe/advise', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'invalid' }, 400);
+    const itemIds = readItemIds(body.itemIds);
+    if (itemIds.length === 0) return c.json({ error: 'empty' }, 400);
+    if (body.prompt !== undefined && typeof body.prompt !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.occasion !== undefined && typeof body.occasion !== 'string') return c.json({ error: 'invalid' }, 400);
+    if (body.excludeItemIds !== undefined && (!Array.isArray(body.excludeItemIds) || body.excludeItemIds.some((id: unknown) => typeof id !== 'string'))) {
+      return c.json({ error: 'invalid' }, 400);
+    }
+    const [session, items, profile] = await Promise.all([
+      db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
+      db.wardrobeItem.findMany({ where: { status: { not: 'archived' } }, select: { id: true, name: true, category: true, color: true, season: true, occasion: true, wears: true, status: true } }),
+      db.profile.findUniqueOrThrow({ where: { id: 'local' } }),
+    ]);
+    const excludeItemIds = readItemIds(body.excludeItemIds);
+    if (!resolveAdviceLook(items, itemIds, excludeItemIds)) return c.json({ error: 'invalid' }, 400);
+    const weatherLabel = typeof body.weatherLabel === 'string' ? body.weatherLabel.trim().slice(0, 80)
+      : session.weatherOn ? session.weatherLabel : '';
+    const config = profile.modelBase ? { baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName } : null;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await adviseOutfit(config, items, itemIds, {
+      weatherOn: Boolean(weatherLabel),
+      weatherLabel,
+      occasion: typeof body.occasion === 'string' ? body.occasion.trim().slice(0, 40) : '',
+      prompt: typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 200) : '',
+      excludeItemIds,
+      anchorItemId: typeof body.anchorItemId === 'string' && body.anchorItemId.trim() ? body.anchorItemId.trim() : undefined,
+    }));
   });
 
   app.post('/api/wardrobe/suggestion/refresh', async (c) => {
