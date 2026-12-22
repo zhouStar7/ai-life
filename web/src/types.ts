@@ -56,6 +56,10 @@ export type {
 } from '../../shared/diet';
 
 export interface WardrobeItem {
+  storageLocation?: string | null;
+  homeRoomId?: string | null;
+  homeFurnitureId?: string | null;
+
   id: string;
   name: string;
   category: WardrobeCategory | '鞋包';
@@ -378,7 +382,7 @@ export interface BillDraft extends BillIdentity {
   note: string;
 }
 
-export type ClothingDraft = Pick<WardrobeItem, 'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'originalCover' | 'price'>;
+export type ClothingDraft = Pick<WardrobeItem, 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'originalCover' | 'price'>;
 
 export interface Budgets {
   total: number;

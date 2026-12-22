@@ -62,7 +62,7 @@ export function OutfitWorkbench({
   const today = useLocalDate();
   const tomorrow = useMemo(() => shiftDate(today, 1), [today]);
 
-  const [targetDate, setTargetDate] = useState(today);
+  const [targetDate, changeDate] = useState(today);
   const [forecast, setForecast] = useState<{ city: string; date: string; label: string } | null>(null);
   const weatherLabel = targetDate === today ? (store.weatherOn ? store.weatherLabel : '')
     : forecast?.city === store.weatherCity && forecast.date === targetDate ? forecast.label : '';
@@ -71,7 +71,12 @@ export function OutfitWorkbench({
     const day = report?.daily.find(entry => entry.date === targetDate);
     setForecast({ city: store.weatherCity, date: targetDate, label: day ? `${day.low}°C 至 ${day.high}°C ${day.condition}` : '' });
   }
-  const [occasion, setOccasion] = useState<string>('不限');
+  const [override, setOccasion] = useState<string>();
+  const occasion = override ?? store.occasionFor(targetDate);
+  function setTargetDate(date: string) {
+    changeDate(date);
+    setOccasion(undefined);
+  }
   const [promptInput, setPromptInput] = useState('');
   const [activePrompt, setActivePrompt] = useState('');
   const [excludeItemIds, setExcludeItemIds] = useState<string[]>([]);

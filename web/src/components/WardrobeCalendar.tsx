@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useMemo, useRef, useState } from 'react';
 import { samePieces } from '../../../shared/wardrobe';
 import { colorHex } from '../format';
@@ -7,6 +8,28 @@ import { CATEGORIES, type Outfit, type WardrobeCategory, type WardrobeItem } fro
 import { coverFromFile } from '../wardrobePhotos';
 import { Icon } from './Icon';
 import { Empty, Field, Modal } from './ui';
+
+const filters = ['全部', '衣橱', '饮食', '行程'] as const;
+
+function DayEntry({ date }: { date: string }) {
+  const store = useStore();
+  const entry = store.calendarEntries.find(row => row.date === date);
+  const [picked, setOccasion] = useState<string>();
+  const [draft, setNote] = useState<string>();
+  const occasion = picked ?? entry?.occasion ?? '';
+  const note = draft ?? entry?.note ?? '';
+  const dirty = occasion !== (entry?.occasion ?? '') || note !== (entry?.note ?? '');
+  return <div className="calendar-entry">
+    <div className="wardrobe-facets" role="group" aria-label="当日场合">
+      {['通勤', '休闲', '正式', '运动', '约会'].map(label =>
+        <button key={label} aria-pressed={label === occasion} onClick={() => setOccasion(label === occasion ? '' : label)}>{label}</button>)}
+    </div>
+    <div className="calendar-note">
+      <input className="select" aria-label="日程备注" maxLength={300} placeholder="日程、出行或场合备注" value={note} onChange={e => setNote(e.target.value)} />
+      <button className="btn small" disabled={!dirty || store.saving} onClick={() => store.saveEntry({ date, occasion, note })}>保存</button>
+    </div>
+  </div>;
+}
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 const PICKER_FILTERS = ['全部', ...CATEGORIES] as const;
@@ -408,6 +431,23 @@ export function WardrobeCalendar({
   const [photoError, setPhotoError] = useState('');
   const quickPhotoRef = useRef<HTMLInputElement>(null);
 
+  const [filter, setFilter] = useState<typeof filters[number]>('全部');
+  const wardrobe = filter === '全部' || filter === '衣橱';
+  const diet = filter === '全部' || filter === '饮食';
+  const travel = filter === '全部' || filter === '行程';
+  function events(date: string) {
+    const rows: string[] = [];
+    if (travel) {
+      for (const t of store.trips) {
+        if (t.startDate && t.startDate <= date && date <= (t.endDate || t.startDate)) rows.push('出行 · ' + t.title + ' ' + t.transport);
+      }
+    }
+    if (diet) {
+      for (const plan of store.mealPlans) if (plan.date === date) rows.push('餐单 · ' + plan.slot + ' ' + plan.title);
+      for (const meal of store.meals) if (meal.date === date) rows.push('实吃 · ' + meal.slot + ' ' + meal.name);
+    }
+    return rows;
+  }
   const viewMonth = browsedMonth ?? selectedDate.slice(0, 7);
 
   const itemsById = useMemo(() => new Map([...store.items, ...store.archivedItems].map((item) => [item.id, item])), [store.items, store.archivedItems]);
@@ -505,7 +545,7 @@ export function WardrobeCalendar({
       <header className="outfit-cal-head">
         <div className="outfit-cal-title">
           <div className="outfit-cal-title-row">
-            <h2 id="wardrobe-saved" tabIndex={-1}>穿搭日历</h2>
+            <h2 id="wardrobe-saved" tabIndex={-1}>统一日历</h2>
             <span className="wardrobe-meta">
               本月 {monthRecordedDays} 天穿搭 · 共 {looks.length} 条
             </span>
@@ -560,12 +600,19 @@ export function WardrobeCalendar({
       {viewMode === 'calendar' ? (
         <div className="outfit-cal-body">
           <div className="outfit-cal-grid-wrap">
+            <div className="wardrobe-facets calendar-filter" role="group" aria-label="日历筛选">
+              {filters.map(label => <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}
+            </div>
             <div className="outfit-cal-weekdays" aria-hidden="true">
               {WEEKDAYS.map((day) => <span key={day}>周{day}</span>)}
             </div>
             <div className="outfit-cal-grid" role="grid" aria-label={`${formatMonthLabel(viewMonth)} 每日穿搭日历`}>
               {cells.map((cell) => {
-                const list = outfitsByDate.get(cell.date) ?? [];
+                const list = wardrobe ? outfitsByDate.get(cell.date) ?? [] : [];
+                const entry = travel && store.calendarEntries.find(row => row.date === cell.date);
+                const labels = new Set(events(cell.date).map(row => row.split(' · ')[0]));
+                if (entry && (entry.occasion || entry.note)) labels.add(entry.occasion || '备注');
+                const markers = [...labels].join(' ');
                 const primary = list[0];
                 const primaryItems = primary
                   ? primary.itemIds.flatMap((id) => {
@@ -592,10 +639,11 @@ export function WardrobeCalendar({
                       primary ? 'has-outfit' : 'is-empty',
                       primary?.photo ? 'has-photo' : '',
                     ].filter(Boolean).join(' ')}
-                    aria-label={cellLabel}
+                    aria-label={cellLabel + ' ' + markers}
                     aria-pressed={isSelected}
                     onClick={() => selectDate(cell.date)}
                   >
+                    {markers && <span className="calendar-mark">{markers}</span>}
                     {primary ? (
                       <>
                         <OutfitVisual outfit={primary} items={primaryItems} variant="cell" />
@@ -630,11 +678,11 @@ export function WardrobeCalendar({
                   <strong>{formatDateHeading(selectedDate, today)}</strong>
                   {selectedDate === today && <span className="wardrobe-source">今天</span>}
                 </div>
-                {dayOutfits.length > 0 && (
+                {wardrobe && dayOutfits.length > 0 && (
                   <span className="wardrobe-meta">已记录 {dayOutfits.length} 套</span>
                 )}
               </div>
-              {dayOutfits.length > 0 && (
+              {wardrobe && dayOutfits.length > 0 && (
                 <button
                   type="button"
                   className="btn-ghost small"
@@ -646,7 +694,12 @@ export function WardrobeCalendar({
               )}
             </div>
 
-            {dayOutfits.length > 1 && (
+            {travel && <DayEntry key={selectedDate} date={selectedDate} />}
+            <div className="calendar-events">
+              {events(selectedDate).map((line, index) => <div key={index}>{line}</div>)}
+              {diet && <Link className="btn-text" to={`/diet?date=${selectedDate}`}>查看餐单与记餐 →</Link>}
+            </div>
+            {wardrobe && dayOutfits.length > 1 && (
               <div className="outfit-day-switcher" role="tablist" aria-label="切换当日穿搭">
                 {dayOutfits.map((row) => (
                   <button
@@ -662,7 +715,7 @@ export function WardrobeCalendar({
               </div>
             )}
 
-            {activeOutfit ? (
+            {!wardrobe ? null : activeOutfit ? (
               <div className="outfit-day-detail">
                 <div className="outfit-hero-wrap">
                   <OutfitVisual outfit={activeOutfit} items={activeItems} variant="hero" />

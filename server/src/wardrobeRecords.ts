@@ -7,7 +7,7 @@ import { currentMemberId } from './requestContext.js';
 
 type Tx = Prisma.TransactionClient;
 
-export async function listPlans(tx: Tx, date?: string) {
+export async function listPlans(tx: Tx, date?: string | Prisma.StringFilter) {
   const plans = await tx.outfitPlan.findMany({
     where: { memberId: currentMemberId(), date }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
   });
@@ -16,7 +16,7 @@ export async function listPlans(tx: Tx, date?: string) {
   }));
 }
 
-export async function listWearLogs(tx: Tx, date?: string) {
+export async function listWearLogs(tx: Tx, date?: string | Prisma.StringFilter) {
   const logs = await tx.wearLog.findMany({ where: { memberId: currentMemberId(), date }, orderBy: { date: 'desc' } });
   return logs.map(({ memberId: _memberId, itemIds, photo, ...log }) => ({
     ...log, itemIds: readJson<string[]>(itemIds, []), photo: wearPhotoUrl(log.id, photo),

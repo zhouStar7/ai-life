@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { addLocalDays, FOOD_SUBCATEGORIES, normalizeIngredientName, pantryExpiryInfo } from '../../../shared/diet';
 import { useStore } from '../store';
-import { useLocalDate } from '../localDate';
+import { isLocalDate, useLocalDate } from '../localDate';
 import { commonMeals, portionNutrition, pickRecipe, weekFromMeals, type MealDraft } from '../dietPlan';
 import { dietPhotoFromFile } from '../dietPhotos';
 import { MEAL_SLOTS, type BillDraft, type Meal, type MealSlot, type NutritionTarget, type PantryItem, type RecipeIngredient, type ShoppingItem } from '../types';
@@ -44,7 +44,8 @@ export function DietPage() {
     setSearchParams(params, { replace: true });
   }
 
-  const [chosenDate, setChosenDate] = useState('');
+  const initialDate = searchParams.get('date');
+  const [chosenDate, setChosenDate] = useState(isLocalDate(initialDate) ? initialDate : '');
   const selectedDate = chosenDate || today;
   const dayLabel = selectedDate === today ? '今日' : '当日';
   function selectDate(date: string) {
@@ -172,6 +173,7 @@ export function DietPage() {
       <header className="page-head">
         <h1 className="display" style={{ fontSize: 32 }}>饮食</h1>
         <div className="chips">
+          <Link className="btn-text" to={`/wardrobe?date=${selectedDate}#wardrobe-saved`}>统一日历</Link>
           <label>记录日期 <input className="select" type="date" value={selectedDate} onChange={(event) => selectDate(event.target.value)} /></label>
           {selectedDate !== today && <button type="button" className="btn-text" onClick={() => selectDate(today)}>回到今天</button>}
           <button type="button" className="btn" data-testid="photo-meal-btn" disabled={photoBusy} onClick={() => galleryInputRef.current?.click()}>

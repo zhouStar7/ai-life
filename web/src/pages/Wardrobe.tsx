@@ -9,7 +9,7 @@ import { WardrobeCalendar } from '../components/WardrobeCalendar';
 import { BatchModal, ItemModal, OrderModal } from '../components/WardrobeEntry';
 import { Empty, Progress } from '../components/ui';
 import { colorHex, monthExpenses, reportMonth, sumAmount, yuan } from '../format';
-import { useLocalDate } from '../localDate';
+import { isLocalDate, useLocalDate } from '../localDate';
 import { useStore } from '../store';
 import { CATEGORIES, type ClothingDraft, type WardrobeCategory, type WardrobeItem } from '../types';
 import { readBookmarkImport, type ImportDraft } from '../wardrobeImport';
@@ -153,7 +153,8 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   const [bookmarkError, setBookmarkError] = useState('');
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState('');
-  const [selectedOutfitDate, setSelectedOutfitDate] = useState(today);
+  const initialDate = new URLSearchParams(location.search).get('date');
+  const [selectedOutfitDate, setSelectedOutfitDate] = useState(isLocalDate(initialDate) ? initialDate : today);
   const [archived, setArchived] = useState(false);
   const library = archived ? store.archivedItems : store.items;
   const photoRef = useRef<HTMLInputElement>(null);
@@ -259,7 +260,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
                 <span>{store.items.length} 件单品</span>
                 <span aria-hidden="true">·</span>
                 <button className="btn-text" onClick={() => setTab('日历')}>
-                  <Icon name="calendar" />穿搭日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
+                  <Icon name="calendar" />统一日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
                 </button>
                 <span aria-hidden="true">·</span>
                 <button type="button" className="btn-text" aria-pressed={archived} onClick={() => { setTab('单品'); resetFilters(); setArchived(!archived); }}>
