@@ -1,3 +1,4 @@
+import { monthCounts } from '../../shared/calendar.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -632,4 +633,12 @@ test('calendar scopes days, notes, historical weather and storage', async () => 
   const result = await write('/api/items/w1', { storageLocation: '  玄关  ' }, 'PATCH');
   const item = result.body.snapshot.items.find((row: { id: string }) => row.id === 'w1');
   assert.deepEqual([item.storageLocation, item.homeRoomId, item.homeFurnitureId], ['玄关', 'room', 'cabinet']);
+});
+
+test('month counts keep wardrobe and diet independent on shared dates and month boundaries', () => {
+  const date = '2026-12-22';
+  const wardrobe = monthCounts('2026-12', [{ date }, { date: '2027-01-01' }], [{ date }, { date }]);
+  const diet = monthCounts('2026-12', [{ date }, { date }, { date: '2026-12-23' }], [{ date }]);
+  assert.deepEqual([...wardrobe], [[date, { plans: 1, records: 2 }]]);
+  assert.deepEqual([...diet], [[date, { plans: 2, records: 1 }], ['2026-12-23', { plans: 1, records: 0 }]]);
 });

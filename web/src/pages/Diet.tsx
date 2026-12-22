@@ -1,3 +1,4 @@
+import { MealCalendar } from '../components/diet/MealCalendar';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { addLocalDays, FOOD_SUBCATEGORIES, normalizeIngredientName, pantryExpiryInfo } from '../../../shared/diet';
@@ -173,7 +174,6 @@ export function DietPage() {
       <header className="page-head">
         <h1 className="display" style={{ fontSize: 32 }}>饮食</h1>
         <div className="chips">
-          <Link className="btn-text" to={`/wardrobe?date=${selectedDate}#wardrobe-saved`}>统一日历</Link>
           <label>记录日期 <input className="select" type="date" value={selectedDate} onChange={(event) => selectDate(event.target.value)} /></label>
           {selectedDate !== today && <button type="button" className="btn-text" onClick={() => selectDate(today)}>回到今天</button>}
           <button type="button" className="btn" data-testid="photo-meal-btn" disabled={photoBusy} onClick={() => galleryInputRef.current?.click()}>
@@ -205,6 +205,7 @@ export function DietPage() {
         </button>
       </nav>
 
+      {activeTab === 'today' && <MealCalendar date={selectedDate} select={selectDate} />}
       {activeTab === 'today' && (
         <div className="layout-2">
           <section className="stack">

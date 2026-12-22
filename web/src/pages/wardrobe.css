@@ -1199,7 +1199,6 @@
 .workbench-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .workbench-count { margin-left: 10px; color: var(--primary-text); font-size: 14px; }
 
-.calendar-filter { margin-bottom: 12px; }
 .calendar-entry, .calendar-events { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .calendar-events { font-size: 13px; line-height: 1.5; }
 .calendar-note { display: flex; gap: 8px; }

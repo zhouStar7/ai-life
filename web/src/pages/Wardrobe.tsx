@@ -260,7 +260,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
                 <span>{store.items.length} 件单品</span>
                 <span aria-hidden="true">·</span>
                 <button className="btn-text" onClick={() => setTab('日历')}>
-                  <Icon name="calendar" />统一日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
+                  <Icon name="calendar" />穿搭日历 · {store.outfitPlans.length} 套计划 · {store.wearLogs.filter(log => log.confirmed).length} 条实穿
                 </button>
                 <span aria-hidden="true">·</span>
                 <button type="button" className="btn-text" aria-pressed={archived} onClick={() => { setTab('单品'); resetFilters(); setArchived(!archived); }}>
