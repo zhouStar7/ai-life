@@ -399,6 +399,7 @@ function OutfitModal({
           </div>
           <input
             ref={photoInputRef}
+            capture={location.hash === '#wear-photo' ? 'environment' : undefined}
             hidden
             type="file"
             accept="image/*"
@@ -532,7 +533,7 @@ export function WardrobeCalendar({
   const [browsedMonth, setBrowsedMonth] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'calendar' | 'favorites'>('calendar');
   const [focusedOutfitId, setFocusedOutfitId] = useState<string | null>(null);
-  const [editor, setEditor] = useState<{ mode: 'create'; date: string; outfit?: CalendarLook } | { mode: 'edit'; outfit: CalendarLook } | null>(null);
+  const [editor, setEditor] = useState<{ mode: 'create'; date: string; outfit?: CalendarLook } | { mode: 'edit'; outfit: CalendarLook } | null>(location.hash === '#wear-photo' ? {mode:'create',date:today} : null);
   const [deleting, setDeleting] = useState<CalendarLook | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState('');

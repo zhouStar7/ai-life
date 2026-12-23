@@ -1,3 +1,4 @@
+import { learn, rank, registerStyle, scene } from '../styleLearning.js';
 import { readLayers } from '../../../shared/wardrobeLayout.js';
 import { standardize } from '../adapters/imageStandardize.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -17,7 +18,7 @@ import { readSnapshot } from '../snapshot.js';
 import { blankDraft, draftsFromOrder } from '../wardrobePlan.js';
 import { importTaobao } from '../taobaoImport.js';
 import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../shared/taobaoImport.js';
-import { defaultOccasion, isWardrobeCategory } from '../../../shared/wardrobe.js';
+import { isWardrobeCategory } from '../../../shared/wardrobe.js';
 
 type ItemBody = { fit?: string; material?: string; style?: string; standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
 
@@ -67,11 +68,10 @@ function readItemIds(value: unknown): string[] {
 
 export function registerWardrobe(app: Hono, db: PrismaClient) {
   async function todayOccasion() {
-    const date = localDate();
-    const entry = await db.calendarEntry.findFirst({ where: { date }, select: { occasion: true } });
-    return entry?.occasion || defaultOccasion(date);
+    return scene(db,localDate());
   }
 
+  registerStyle(app, db);
   registerWardrobeRecords(app, db);
 
   app.get('/api/items/:id/cover', async (c) => {
@@ -272,6 +272,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
           note,
         },
       });
+      if (favorite) await learn(tx,'收藏',itemIds,date || localDate(),typeof body.occasion === 'string' ? body.occasion : '');
       return { duplicate: false, id };
     });
     if (result === null) return c.json({ error: 'invalid' }, 400);
@@ -317,6 +318,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
           favorite: body.favorite !== undefined ? body.favorite : undefined,
         },
       });
+      if (body.favorite && !existing.favorite) await learn(tx,'收藏',nextItemIds,existing.date || localDate());
       if (nextPhoto !== existing.photo) await removeUnusedPhoto(tx, existing.photo);
       return null;
     });
@@ -341,7 +343,10 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
   app.post('/api/outfits/:id/favorite', async (c) => {
     const outfit = await db.outfit.findUnique({ where: { id: c.req.param('id') } });
     if (!outfit) return c.json({ error: 'missing' }, 404);
-    await db.outfit.update({ where: { id: outfit.id }, data: { favorite: !outfit.favorite } });
+    await db.$transaction(async tx => {
+      await tx.outfit.update({ where: { id: outfit.id }, data: { favorite: !outfit.favorite } });
+      if (!outfit.favorite) await learn(tx,'收藏',readJson(outfit.itemIds,[]),outfit.date || localDate());
+    });
     return c.json({ snapshot: await readSnapshot(db) });
   });
 
@@ -446,7 +451,8 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const rawIndex = Number(body.index);
     const index = Number.isInteger(rawIndex) && rawIndex >= 0 ? rawIndex : state.suggestionIndex;
     c.header('Cache-Control', 'private, no-store');
-    return c.json(await suggestOutfits(config, items, {
+    const occasion = typeof body.occasion === 'string' ? body.occasion.trim().slice(0,40) : await todayOccasion();
+    const result = await suggestOutfits(config, items, {
       index,
       weatherOn: Boolean(weatherLabel),
       weatherLabel,
@@ -454,9 +460,11 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       anchorItemId: typeof body.anchorItemId === 'string' && body.anchorItemId.trim() ? body.anchorItemId.trim() : undefined,
       excludeItemIds: readItemIds(body.excludeItemIds),
       prompt: typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 200) : '',
-      occasion: typeof body.occasion === 'string' ? body.occasion.trim().slice(0, 40) : await todayOccasion(),
+      occasion,
       avoidSets: Array.isArray(body.avoidSets) ? body.avoidSets.slice(0, 12) : [],
-    }));
+    });
+    const signals = await db.styleSignal.findMany({where:{memberId:currentMemberId(),occasion}});
+    return c.json({...result,options:rank(result.options,signals,occasion)});
   });
 
   app.post('/api/wardrobe/advise', async (c) => {

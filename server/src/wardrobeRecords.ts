@@ -1,3 +1,4 @@
+import { learn } from './styleLearning.js';
 import type { Prisma } from '@prisma/client';
 import { samePieces, wearCounts } from '../../shared/wardrobe.js';
 import { readJson, uid } from './ids.js';
@@ -71,5 +72,6 @@ export async function adoptPlan(tx: Tx, input: {
   if (existing) return { id: existing.id, adopted: false };
   const id = uid('plan');
   await tx.outfitPlan.create({ data: { ...input, id, memberId, itemIds: JSON.stringify(ids) } });
+  await learn(tx,'采纳',ids,input.date);
   return { id, adopted: true };
 }

@@ -1,3 +1,4 @@
+import { WardrobeProfileSettings } from '../components/WardrobeProfileSettings';
 import { useState } from 'react';
 import { useStore } from '../store';
 import { SPEND_TAGS, type Budgets } from '../types';
@@ -30,6 +31,7 @@ export function SettingsPage() {
       <header className="page-head">
         <h1 className="display">设置</h1>
       </header>
+      <WardrobeProfileSettings />
       <ThemeSettings />
       <AccountSettings />
       <article className="card">
