@@ -142,7 +142,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   const store = useStore();
   const today = useLocalDate();
   const tabs = ['穿搭', '单品', '日历', '想买'] as const;
-  const [tab, setTab] = useState<typeof tabs[number]>(location.hash === '#wardrobe-saved' ? '日历' : '穿搭');
+  const [tab, setTab] = useState<typeof tabs[number]>(['#wardrobe-saved','#wear-photo'].includes(location.hash) ? '日历' : '穿搭');
   const [anchor, setAnchor] = useState<string | null>(null);
   const [category, setCategory] = useState<Filter>('全部');
   const [sort, setSort] = useState<SortKey>('new');

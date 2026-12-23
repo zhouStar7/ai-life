@@ -131,11 +131,11 @@ interface StoreValue {
   draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
   updateItem: (item: WardrobeItem) => Promise<boolean>;
   restoreItem: (id: string) => Promise<boolean>;
-  savePlan: (plan: Omit<OutfitPlan, 'id'>, id?: string) => Promise<boolean>;
+  savePlan: (plan: Omit<OutfitPlan, 'id'> & { originalIds?: string[] }, id?: string) => Promise<boolean>;
   saveWear: (log: Omit<WearLog, 'id'>, id?: string) => Promise<boolean>;
   removeRecord: (kind: 'plan' | 'wear', id: string) => Promise<boolean>;
   removeItem: (id: string, force?: boolean) => Promise<boolean>;
-  addOutfit: (input: { layoutJson?: string; name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
+  addOutfit: (input: { occasion?: string; layoutJson?: string; name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
   updateOutfit: (id: string, patch: Partial<Pick<Outfit, 'layoutJson' | 'name' | 'itemIds' | 'date' | 'photo' | 'note' | 'favorite'>>) => Promise<boolean>;
   removeOutfit: (id: string) => Promise<boolean>;
   toggleFavorite: (id: string) => Promise<boolean>;
@@ -851,6 +851,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       const date = input.date;
       const payload = {
         name: input.name.trim(),
+        occasion: input.occasion,
         layoutJson: input.layoutJson,
         itemIds: input.itemIds,
         date,

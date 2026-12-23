@@ -398,6 +398,7 @@ export function OutfitWorkbench({
   async function handleSavePlan() {
     if (!canSave() || alreadyPlanned) return;
     await store.savePlan({
+      originalIds: activeCandidate?.itemIds,
       date: targetDate,
       title: activeTitle.slice(0, 100),
       itemIds: history.present.ids,
@@ -414,6 +415,7 @@ export function OutfitWorkbench({
       return;
     }
     await store.addOutfit({
+      occasion,
       layoutJson,
       name: activeTitle.slice(0, 80),
       itemIds: history.present.ids,

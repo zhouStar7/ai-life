@@ -680,3 +680,37 @@ test('wear matching sends one photo, ranks only current active items and writes 
     await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
   }
 });
+
+test('style ranking only rewards the replacement in its own scene', async () => {
+  const { rank } = await import('./styleLearning.js');
+  const looks = [{itemIds:['shirt','old']},{itemIds:['shirt','new']}];
+  const signals = [{occasion:'通勤',kind:'替换',itemIds:'["new"]'}];
+  assert.deepEqual(rank(looks,signals,'休闲'),looks);
+  assert.equal(rank(looks,signals,'通勤')[0],looks[1]);
+  assert.equal(rank(looks,[...signals,{occasion:'通勤',kind:'实穿',itemIds:'["old"]'}],'通勤')[0],looks[0]);
+});
+
+test('profile toggles, manual plan priority and preference correction are member scoped', async () => {
+  const path = '/api/wardrobe/profile';
+  const data = {gender:'',occupation:'设计',age:30,workEnvironment:'室内',lifestyle:'步行',occasions:'休闲、通勤',today:true,tomorrow:false};
+  const save = (today:boolean) => json(path,{method:'PUT',body:JSON.stringify({...data,today})});
+  assert.equal((await save(true)).status,200);
+  assert.equal((await json(path)).body.occupation,'设计');
+  const date = localDate();
+  const item = await db.wardrobeItem.findFirstOrThrow({where:{memberId:'local',status:{not:'archived'}}});
+  const plan = await db.outfitPlan.create({data:{id:'manual-m7',date,itemIds:JSON.stringify([item.id]),occasion:'正式'}});
+  const home = await json('/api/wardrobe/home');
+  assert.equal(home.body.length,1);
+  assert.equal(home.body[0].title,item.name);
+  assert.equal(home.body[0].occasion,'正式');
+  assert.deepEqual(await db.outfitPlan.findUnique({where:{id:plan.id}}),plan);
+  await save(false);
+  assert.deepEqual((await json('/api/wardrobe/home')).body,[]);
+  await db.styleSignal.createMany({data:[{id:'peer-m7',memberId:'peer',kind:'收藏'},{id:'local-m7',kind:'采纳'}]});
+  const remove = (id:string) => json('/api/wardrobe/preferences/'+id,{method:'DELETE'});
+  await remove('local-m7');
+  assert.equal(await db.styleSignal.count({where:{id:'local-m7'}}),0);
+  await remove('all');
+  assert.equal((await json(path)).body.signals.length,0);
+  assert.equal(await db.styleSignal.count({where:{id:'peer-m7'}}),1);
+});

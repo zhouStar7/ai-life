@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { api } from '../api/client';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
@@ -62,8 +63,14 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
     .filter(({ info }) => info.status === 'expired' || info.status === 'expiring_soon');
 
   const todayPlans = store.outfitPlans.filter(plan => plan.date === today);
-  const wardrobe = [...store.items, ...store.archivedItems];
-  const plannedItems = todayPlans[0]?.itemIds.map(id => wardrobe.find(item => item.id === id)?.name).filter(Boolean);
+  type Look = {date:string;occasion:string;title:string;weather:string;planned?:boolean;itemIds?:string[]};
+  const [looks,setLooks] = useState<Look[]>([]);
+  useEffect(()=>{
+    let active = true;
+    api<Look[]>('/api/wardrobe/home').then(data=>{ if(active) setLooks(data); }).catch(()=>{ if(active) setLooks([]); });
+    return ()=>{active=false};
+  },[today,store.outfitPlans,store.source]);
+  const current = looks.find(row=>row.date===today);
   const tips = [
     ...(expiringPantry.length > 0 ? [{
       id: 'pantry-expiry',
@@ -73,14 +80,13 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
       done: false,
       action: async () => { navigate('/diet?tab=pantry'); },
     }] : []),
-    {
-      id: 'outfit',
-      icon: 'wardrobe' as const,
-      title: store.weatherOn ? `今天 ${store.weatherLabel}，有一套通勤穿搭` : '天气暂时拿不到，先按通勤场合穿',
-      detail: store.suggestion.title,
-      done: store.outfitAdopted,
-      action: async () => { if (await store.adoptOutfitSuggestion()) navigate('/wardrobe'); },
-    },
+    ...(current?.itemIds?.length && !current.planned ? [{
+      id: 'outfit', icon:'wardrobe' as const, title:'今日穿搭 · '+current.occasion,
+      detail:current.title,done:false,action:async()=>{
+        if (await store.savePlan({date:today,itemIds:current.itemIds ?? [],title:current.title.slice(0,100),
+          occasion:current.occasion,weatherSummary:current.weather,source:'suggestion'})) navigate('/wardrobe');
+      },
+    }] : []),
     {
       id: 'protein',
       icon: 'diet' as const,
@@ -133,18 +139,20 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
           <p>从今天穿什么，到下一趟出发。</p>
           <button type="button" className="overview-arrange" aria-haspopup="dialog" onClick={onArrange}><Icon name="spark" /> 帮我安排今天 <span aria-hidden="true">→</span></button>
         </div>
-        <button type="button" className="today-note" onClick={() => navigate('/wardrobe')} aria-label="查看今日穿搭">
-          <span className="today-note-head"><span>今日穿搭</span><Icon name="wardrobe" /></span>
-          <strong>{store.weatherOn ? store.weatherLabel : '按今天的场合穿'}</strong>
-          <span className="today-note-outfit">{(plannedItems ?? store.suggestion.title.split(' · ')).map((item, index) => <span key={`${index}-${item}`}>{item}</span>)}</span>
-          <span className="today-note-footer">{todayPlans.length ? `今日计划 · ${todayPlans.length} 套` : '去衣橱看看'}<span aria-hidden="true">→</span></span>
-        </button>
+        {looks.length > 0 && <div className="today-note" style={{display:'grid',gap:12,flexBasis:360}}>
+          {looks.map(row=><button key={row.date} className="btn-text" style={{textAlign:'left',whiteSpace:'normal',display:'block'}}
+            onClick={()=>navigate('/wardrobe?date='+row.date+'#wardrobe-saved')}>
+            <span className="today-note-head">{row.date===today?'今日':'明日'}穿搭 · {row.occasion}{row.planned?' · 已计划':''} {row.weather}</span>
+            <strong>{row.title}</strong>
+          </button>)}
+          <button className="btn-text" onClick={()=>navigate('/wardrobe#wear-photo')}><Icon name="camera"/> 拍照记穿搭</button>
+        </div>}
       </section>
       <section className="grid-4 overview-modules" aria-label="生活概览">
         <button type="button" className="card stat link-card life-wardrobe" onClick={() => navigate('/wardrobe')}>
           <span className="module-top"><span className="module-icon"><Icon name="wardrobe" /></span><span>衣橱</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{store.items.length}<small>件单品</small></strong>
-          <span>{todayPlans.length ? `今日有 ${todayPlans.length} 套穿搭计划` : '有一套待采纳的穿搭'}</span>
+          <span>{todayPlans.length ? `今日有 ${todayPlans.length} 套穿搭计划` : current ? '有一套待采纳的穿搭' : '查看衣橱'}</span>
         </button>
         <button type="button" className="card stat link-card life-diet" onClick={() => navigate('/diet')}>
           <span className="module-top"><span className="module-icon"><Icon name="diet" /></span><span>饮食</span><span className="module-arrow" aria-hidden="true">→</span></span>

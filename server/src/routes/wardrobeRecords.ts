@@ -1,3 +1,4 @@
+import { learn } from '../styleLearning.js';
 import { readLayers } from '../../../shared/wardrobeLayout.js';
 import type { PrismaClient } from '@prisma/client';
 import type { Context, Hono } from 'hono';
@@ -50,6 +51,11 @@ export function registerWardrobeRecords(app: Hono, db: PrismaClient) {
         date, itemIds: JSON.stringify(ids), title: body.title?.trim().slice(0, 100), occasion: body.occasion,
         weatherSummary: body.weatherSummary, source: body.source, tripId: body.tripId, layoutJson,
       };
+      const original = previous ? retained : Array.isArray(body.originalIds) ? body.originalIds : [];
+      const added = ids.filter(key => !original.includes(key));
+      if (original.length && original.some((key:string)=>!ids.includes(key)) && added.length) {
+        await learn(tx,'替换',added,date,body.occasion ?? previous?.occasion);
+      } else if (!previous) await learn(tx,'采纳',ids,date,body.occasion);
       if (previous) return (await tx.outfitPlan.update({ where: { id }, data })).id;
       return (await tx.outfitPlan.create({ data: { id: uid('plan'), ...data } })).id;
     });
@@ -100,6 +106,8 @@ export function registerWardrobeRecords(app: Hono, db: PrismaClient) {
       const log = previous
         ? await tx.wearLog.update({ where: { id }, data })
         : await tx.wearLog.create({ data: { id: uid('wear'), ...data } });
+      if (log.confirmed && (!previous?.confirmed || previous.itemIds !== log.itemIds))
+        await learn(tx,'实穿',ids,date,log.occasion);
       if (previous && previous.photo !== photo) await removeUnusedPhoto(tx, previous.photo);
       await recomputeWears(tx, currentMemberId(), [...new Set([...retained, ...ids])]);
       return log.id;
