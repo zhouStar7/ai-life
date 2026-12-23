@@ -125,6 +125,7 @@ interface StoreValue {
   adoptedTips: string[];
   toasts: Toast[];
   addItem: (input: Omit<WardrobeItem, 'id' | 'wears' | 'createdAt'>) => Promise<boolean>;
+  createWearItem: (input: ClothingDraft) => Promise<string | undefined>;
   addItems: (inputs: ClothingDraft[]) => Promise<boolean>;
   recognizeClothing: (image: string) => Promise<ClothingDraft | 'manual' | null>;
   draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
@@ -545,6 +546,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   }
 
   type WriteResponse = {
+    itemId?: string;
     report?: WeatherReport;
     snapshot: RemoteSnapshot;
     imported?: number;
@@ -770,6 +772,11 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         setItems((current) => [{ ...input, id: uid('w'), wears: 0, createdAt: localDate() }, ...current]);
         toast(`已加入「${input.name}」`);
       }, () => toast(`已加入「${input.name}」`));
+    },
+    createWearItem: async input => {
+      let id: string | undefined;
+      await commit('/api/items', { method: 'POST', body: JSON.stringify(input) }, undefined, body => { id = body.itemId; });
+      return id;
     },
     addItems: async (inputs) => {
       if (inputs.length === 0) return false;

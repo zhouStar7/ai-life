@@ -1,3 +1,5 @@
+import { api } from '../api/client';
+import { Select } from './ui/select';
 import { monthCounts } from '../../../shared/calendar';
 import { useMemo, useRef, useState } from 'react';
 import { samePieces } from '../../../shared/wardrobe';
@@ -193,6 +195,42 @@ function lookLabel(look: CalendarLook) {
   return look.date ? '历史' : '模板';
 }
 
+type WearPiece = {
+  name: string; category: WardrobeCategory; color: string; season: string;
+  occasion: string; style: string; fit: string; material: string; detail: string;
+};
+type WearMatch = { piece: WearPiece; candidates: { id: string; score: number }[]; selected?: string };
+
+function WearEntry({ piece, onClose, onCreated }: {
+  piece: WearPiece; onClose: () => void; onCreated: (id: string) => void;
+}) {
+  const store = useStore();
+  const [draft, setDraft] = useState(piece);
+  const fields = { name: '名称', color: '颜色', season: '季节', occasion: '场合', style: '风格', fit: '版型', material: '材质' };
+  return <Modal title="顺手建档入库" onClose={onClose}>
+    <form className="outfit-form" onSubmit={async event => {
+      event.preventDefault();
+      const id = await store.createWearItem(draft);
+      if (id) onCreated(id);
+    }}>
+      <p className="wardrobe-meta">入库后自动选中这件单品。实穿照仅保留在穿搭记录中。</p>
+      {draft.detail && <p>{draft.detail}</p>}
+      <div className="form-grid">
+        <Field label="分类"><Select label="单品分类" value={draft.category}
+          options={CATEGORIES.map(value => ({ value, label: value }))}
+          onValueChange={value => setDraft({ ...draft, category: value as WardrobeCategory })} /></Field>
+        {(Object.keys(fields) as (keyof typeof fields)[]).map(key =>
+          <Field key={key} label={fields[key]}><input value={draft[key]} maxLength={80}
+            onChange={event => setDraft({ ...draft, [key]: event.target.value })} /></Field>)}
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="btn-ghost" onClick={onClose}>取消</button>
+        <button className="btn" disabled={!draft.name.trim() || !draft.color.trim() || store.saving}>确认入库并选中</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
 function OutfitModal({
   mode,
   initialDate,
@@ -231,11 +269,49 @@ function OutfitModal({
     [filter, choices],
   );
 
-  const busy = readingPhoto || store.saving;
+  const [matches, setMatches] = useState<WearMatch[]>([]);
+  const [matching, setMatching] = useState(false);
+  const [entry, setEntry] = useState<number>();
+  const busy = readingPhoto || matching || store.saving;
+
+  async function matchPhoto() {
+    setPhotoError('');
+    setMatching(true);
+    try {
+      const payload = photo.startsWith('data:') ? { image: photo } : { logId: editingId };
+      const results = await api<WearMatch[]>('/api/wardrobe/wear-logs/match', {
+        method: 'POST', body: JSON.stringify(payload),
+      });
+      const remaining = new Set(itemIds);
+      setMatches(results.map(row => {
+        const selected = row.candidates.find(candidate => remaining.has(candidate.id))?.id;
+        if (selected) remaining.delete(selected);
+        return { ...row, selected };
+      }));
+    } catch {
+      setPhotoError('未能识别实穿照，请检查视觉模型设置或在下方手动选择单品。');
+    } finally {
+      setMatching(false);
+    }
+  }
+
+  function choose(index: number, id?: string, created = false) {
+    const previous = matches[index].selected;
+    setItemIds(current => [...new Set([...current.filter(value => value !== previous), ...(id ? [id] : [])])]);
+    setMatches(current => current.map((row, i) => i === index
+      ? { ...row, selected: id, candidates: created && id ? [{ id, score: 0 }, ...row.candidates] : row.candidates }
+      : id && row.selected === id ? { ...row, selected: undefined } : row));
+  }
   const futureWear = kind === 'wear' && confirmed && date > today;
   const canSubmit = !busy && !futureWear && (itemIds.length > 0 || (kind !== 'plan' && Boolean(photo)));
 
   function toggleItem(id: string) {
+    const index = matches.findIndex(row => !row.selected && row.candidates.some(option => option.id === id));
+    if (kind === 'wear' && index >= 0 && !itemIds.includes(id)) {
+      choose(index, id);
+      return;
+    }
+    setMatches(rows => rows.map(row => row.selected === id ? { ...row, selected: undefined } : row));
     setItemIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
   }
 
@@ -245,6 +321,7 @@ function OutfitModal({
     setPhotoError('');
     try {
       setPhoto(await coverFromFile(file));
+      setMatches([]);
     } catch {
       setPhotoError('配图读取失败，请选择 JPG、PNG 或 WebP 图片。');
     } finally {
@@ -272,6 +349,7 @@ function OutfitModal({
   }
 
   return (
+    <>
     <Modal title={mode === 'edit' && outfit ? `编辑${lookLabel(outfit)}穿搭` : '记录穿搭'} onClose={onClose}>
       <form className="outfit-form" onSubmit={(event) => void handleSubmit(event)}>
         {mode === 'create' && !outfit && (
@@ -313,7 +391,7 @@ function OutfitModal({
                 <Icon name="camera" />{readingPhoto ? '处理中…' : photo ? '更换配图' : '上传配图'}
               </button>
               {photo && (
-                <button type="button" className="btn-text small" disabled={busy} onClick={() => setPhoto('')}>
+                <button type="button" className="btn-text small" disabled={busy} onClick={() => { setPhoto(''); setMatches([]); setPhotoError(''); }}>
                   移除配图
                 </button>
               )}
@@ -335,6 +413,34 @@ function OutfitModal({
             <p className="wardrobe-meta">未上传穿搭照时，日历会自动用下方所选单品生成拼图。</p>
           )}
         </div>}
+
+        {kind === 'wear' && photo && <section className="outfit-form-section">
+          <div className="outfit-form-section-head">
+            <strong>实穿核对</strong>
+            {!matches.length && <button type="button" className="btn small" disabled={busy} onClick={matchPhoto}>
+              {matching ? '识别中…' : '匹配实穿照'}
+            </button>}
+          </div>
+          <p className="wardrobe-meta">{matches.length ? '逐件选择相似款，也可留空或在下方手动补选。' : '只将这张照片发送给视觉模型，确认实穿后才计次。'}</p>
+          {matches.map(({ piece, candidates, selected }, index) =>
+            <div className="wear-review" key={index}>
+              <div className="outfit-form-section-head">
+                <strong>{piece.name} · {piece.color}</strong>
+                {!candidates.some(row => !row.score) && <button className="btn-text small" type="button"
+                  onClick={() => setEntry(index)}>顺手建档入库</button>}
+              </div>
+              <p className="wardrobe-meta">{[piece.category, piece.style, piece.fit, piece.material, piece.detail].filter(Boolean).join(' · ')}</p>
+              {!candidates.length && <p className="wardrobe-meta">未找到相似款</p>}
+              <div className="wardrobe-facets">
+                {candidates.map(({ id, score }) => {
+                  const item = choices.find(row => row.id === id);
+                  return item && <button key={id} type="button" aria-pressed={selected === id}
+                    onClick={() => choose(index, id)}><MiniItemThumb item={item} /> {item.name} · {score ? score + '%' : '新入库'}</button>;
+                })}
+                <button type="button" aria-pressed={!selected} onClick={() => choose(index)}>留空</button>
+              </div>
+            </div>)}
+        </section>}
 
         <div className="outfit-form-section">
           <div className="outfit-form-section-head">
@@ -366,7 +472,7 @@ function OutfitModal({
                     key={item.id}
                     className={`outfit-picker-chip${picked ? ' is-selected' : ''}`}
                     aria-pressed={picked}
-                    onClick={() => toggleItem(item.id)}
+                    disabled={matching} onClick={() => toggleItem(item.id)}
                   >
                     <MiniItemThumb item={item} />
                     <span className="outfit-picker-text">
@@ -406,6 +512,9 @@ function OutfitModal({
         </div>
       </form>
     </Modal>
+    {entry !== undefined && <WearEntry piece={matches[entry].piece} onClose={() => setEntry(undefined)}
+      onCreated={id => { choose(entry, id, true); setEntry(undefined); }} />}
+    </>
   );
 }
 
