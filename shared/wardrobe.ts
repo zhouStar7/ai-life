@@ -758,8 +758,12 @@ export function planOutfits(items: ClosetItem[], options: PlanOutfitsOptions = {
   };
 }
 
-export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolean, weatherLabel: string, avoid: string[] = []) {
-  const result = planOutfits(items, { index, weatherOn, weatherLabel, count: 1, avoid });
+export function defaultOccasion(date: string) {
+  return [0, 6].includes(new Date(date + 'T12:00:00').getDay()) ? '休闲' : '通勤';
+}
+
+export function planOutfit(items: ClosetItem[], index: number, weatherOn: boolean, weatherLabel: string, avoid: string[] = [], occasion = '') {
+  const result = planOutfits(items, { index, weatherOn, weatherLabel, count: 1, avoid, occasion });
   const first = result.options[0];
   if (!first) {
     return {

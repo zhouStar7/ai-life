@@ -1,8 +1,9 @@
+import { MealCalendar } from '../components/diet/MealCalendar';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { addLocalDays, FOOD_SUBCATEGORIES, normalizeIngredientName, pantryExpiryInfo } from '../../../shared/diet';
 import { useStore } from '../store';
-import { useLocalDate } from '../localDate';
+import { isLocalDate, useLocalDate } from '../localDate';
 import { commonMeals, portionNutrition, pickRecipe, weekFromMeals, type MealDraft } from '../dietPlan';
 import { dietPhotoFromFile } from '../dietPhotos';
 import { MEAL_SLOTS, type BillDraft, type Meal, type MealSlot, type NutritionTarget, type PantryItem, type RecipeIngredient, type ShoppingItem } from '../types';
@@ -44,7 +45,8 @@ export function DietPage() {
     setSearchParams(params, { replace: true });
   }
 
-  const [chosenDate, setChosenDate] = useState('');
+  const initialDate = searchParams.get('date');
+  const [chosenDate, setChosenDate] = useState(isLocalDate(initialDate) ? initialDate : '');
   const selectedDate = chosenDate || today;
   const dayLabel = selectedDate === today ? '今日' : '当日';
   function selectDate(date: string) {
@@ -203,6 +205,7 @@ export function DietPage() {
         </button>
       </nav>
 
+      {activeTab === 'today' && <MealCalendar date={selectedDate} select={selectDate} />}
       {activeTab === 'today' && (
         <div className="layout-2">
           <section className="stack">

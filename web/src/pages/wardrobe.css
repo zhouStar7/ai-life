@@ -1198,3 +1198,21 @@
 .workbench button:is(.workbench-chip:hover),.workbench .workbench-date-group button[aria-pressed=true] { background: var(--primary-badge-bg); color: var(--primary-text); }
 .workbench-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .workbench-count { margin-left: 10px; color: var(--primary-text); font-size: 14px; }
+
+.calendar-entry, .calendar-events { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.calendar-events { font-size: 13px; line-height: 1.5; }
+.calendar-note { display: flex; gap: 8px; }
+.calendar-note input { min-width: 0; flex: 1; }
+.calendar-mark {
+  position: absolute;
+  top: 35%;
+  inset-inline: 2px;
+  z-index: 3;
+  border-radius: 5px;
+  background: var(--bg-inner);
+  color: var(--text-main);
+  font-size: clamp(9px, 1vw, 11px);
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}

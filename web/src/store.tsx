@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { api, ApiError, errorDetail, mutationKey } from './api/client';
 import { loadSnapshot, saveSnapshot } from './api/snapshot';
-import { normalizeCloset, resolveModelLook, samePieces, wearCounts } from '../../shared/wardrobe';
+import { defaultOccasion, normalizeCloset, resolveModelLook, samePieces, wearCounts } from '../../shared/wardrobe';
 import { localDate, useLocalDate } from './localDate';
 import { estimateMeal as estimateMealText, pickRecipe, type MealDraft } from './dietPlan';
 import { HomeConfirmation, type HomePreview, type HomeResult } from './components/HomeConfirmation';
@@ -84,7 +84,11 @@ export interface OutfitSuggestionsPayload {
   excludeItemIds: string[];
 }
 
+type CalendarEntry = { date: string; note: string; occasion: string };
 interface StoreValue {
+  calendarEntries: CalendarEntry[];
+  occasionFor: (date: string) => string;
+  saveEntry: (entry: CalendarEntry) => Promise<boolean>;
   source: Source;
   offlineViewer: boolean;
   cacheMemberId: string | null;
@@ -242,6 +246,7 @@ interface StoreValue {
 }
 
 type RemoteSnapshot = {
+  calendarEntries?: CalendarEntry[];
   items: WardrobeItem[];
   outfits: Outfit[];
   archivedItems: WardrobeItem[];
@@ -316,6 +321,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   const [items, setItems] = useState<WardrobeItem[]>(() => demoMode ? SEED_ITEMS.map(item => ({ ...item, legacyWears: item.wears, wears: 0 })) : []);
   const [archivedItems, setArchivedItems] = useState<WardrobeItem[]>([]);
   const [outfitPlans, setOutfitPlans] = useState<OutfitPlan[]>([]);
+  const [calendarEntries, setCalendarEntries] = useState<CalendarEntry[]>([]);
   const [wearLogs, setWearLogs] = useState<WearLog[]>([]);
   const [outfits, setOutfits] = useState<Outfit[]>(demoMode ? SEED_OUTFITS : []);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
@@ -374,6 +380,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setItems(snapshot.wearLogs ? snapshot.items : snapshot.items.map(item => ({ ...item, legacyWears: item.legacyWears ?? item.wears, wears: 0 })));
     setArchivedItems(snapshot.archivedItems ?? []);
     setOutfitPlans(snapshot.outfitPlans ?? []);
+    setCalendarEntries(snapshot.calendarEntries ?? []);
     setWearLogs(snapshot.wearLogs ?? []);
     setOutfits(snapshot.outfits);
     setMeals(snapshot.meals);
@@ -607,25 +614,28 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
 
   const [avoidSuggestion, setAvoidSuggestion] = useState<{ index: number; ids: string[] } | null>(null);
   const avoidIds = avoidSuggestion && avoidSuggestion.index === suggestionIndex ? avoidSuggestion.ids : undefined;
+  const occasionFor = (date: string) => calendarEntries.find(row => row.date === date)?.occasion
+    || defaultOccasion(date);
+  const todayOccasion = occasionFor(today);
   const localSuggestion = useMemo(
-    () => ({ ...planOutfit(items, suggestionIndex, weatherOn, weatherLabel, avoidIds), source: 'rules' as const }),
-    [items, suggestionIndex, weatherLabel, weatherOn, avoidIds],
+    () => ({ ...planOutfit(items, suggestionIndex, weatherOn, weatherLabel, avoidIds, todayOccasion), source: 'rules' as const }),
+    [items, suggestionIndex, weatherLabel, weatherOn, avoidIds, todayOccasion],
   );
   const [remoteSuggestion, setRemoteSuggestion] = useState<{ key: string; value: StoreValue['suggestion'] } | null>(null);
   const suggestionKey = useMemo(() => source === 'api' && model.configured && items.length ? JSON.stringify([
-    model.baseUrl, model.model, suggestionIndex, weatherOn, weatherLabel,
+    todayOccasion, model.baseUrl, model.model, suggestionIndex, weatherOn, weatherLabel,
     items.map(({ id, name, category, season, color, occasion }) => [id, name, category, season, color, occasion]).sort(),
-  ]) : '', [items, model, source, suggestionIndex, weatherOn, weatherLabel]);
+  ]) : '', [todayOccasion, items, model, source, suggestionIndex, weatherOn, weatherLabel]);
   useEffect(() => {
     if (!suggestionKey) return;
     const request = new AbortController();
-    const query = new URLSearchParams();
+    const query = new URLSearchParams({ occasion: todayOccasion });
     for (const id of avoidIds ?? []) query.append('avoid', id);
     void api<StoreValue['suggestion']>(`/api/wardrobe/suggestion?${query}`, { signal: request.signal }).then((value) => {
       if (!request.signal.aborted) setRemoteSuggestion({ key: suggestionKey, value });
     }).catch(() => { /* The rule-based suggestion remains available. */ });
     return () => request.abort();
-  }, [suggestionKey, avoidIds]);
+  }, [suggestionKey, avoidIds, todayOccasion]);
   const candidate = suggestionKey && remoteSuggestion?.key === suggestionKey ? remoteSuggestion.value : null;
   const suggestion = candidate?.source === 'model' && resolveModelLook(
     candidate.itemIds, new Map(normalizeCloset(items).map(item => [item.id, item])),
@@ -710,6 +720,10 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   }
 
   const value: StoreValue = {
+    calendarEntries, occasionFor,
+    saveEntry: entry => commit('/api/calendar/entries/' + entry.date, {
+      method: 'PUT', body: JSON.stringify(entry),
+    }, () => setCalendarEntries(rows => [...rows.filter(row => row.date !== entry.date), entry])),
     items,
     archivedItems,
     outfitPlans,

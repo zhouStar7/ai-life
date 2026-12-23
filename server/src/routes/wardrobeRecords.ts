@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Context, Hono } from 'hono';
 import { readJson, uid } from '../ids.js';
-import { isLocalDate } from '../localDate.js';
+import { isLocalDate, localDate } from '../localDate.js';
 import { mediaImage } from '../mediaStorage.js';
 import { readPhoto, removeUnusedPhoto, storePhoto, wearPhotoUrl } from '../photos.js';
 import { currentMemberId } from '../requestContext.js';
@@ -89,9 +89,10 @@ export function registerWardrobeRecords(app: Hono, db: PrismaClient) {
         photo = body.photo ? await storePhoto(body.photo, 'outfit-photo') : '';
       }
       if (!ids.length && !photo) return 400;
+      const sameDayWeather = previous && previous.date === date ? previous.weatherSnapshot : null;
       const data = {
         date, itemIds: JSON.stringify(ids), photo, confirmed: body.confirmed, occasion: body.occasion,
-        note: body.note?.trim().slice(0, 300), weatherSnapshot: body.weatherSnapshot,
+        note: body.note?.trim().slice(0, 300), weatherSnapshot: date === localDate() ? body.weatherSnapshot ?? sameDayWeather : sameDayWeather,
       };
       const log = previous
         ? await tx.wearLog.update({ where: { id }, data })

@@ -51,6 +51,7 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
       </Field>
       <Field label="颜色"><input required disabled={disabled} value={draft.color} onChange={(event) => onChange({ color: event.target.value })} /></Field>
       <Field label="季节"><input value={draft.season} disabled={disabled} onChange={(event) => onChange({ season: event.target.value })} /></Field>
+      <Field label="收纳位置"><input maxLength={160} placeholder="例如 主卧衣柜第二层" value={draft.storageLocation ?? ''} disabled={disabled} onChange={event => onChange({ storageLocation: event.target.value })} /></Field>
       <Field label="场合 / 风格"><input value={draft.occasion} disabled={disabled} onChange={(event) => onChange({ occasion: event.target.value })} /></Field>
       <Field label="购入价格（元，选填）" wide>
         <input inputMode="decimal" placeholder="例如 199.00" value={draft.price} disabled={disabled} aria-invalid={invalidPrice} aria-describedby={invalidPrice ? priceErrorId : undefined} onChange={(event) => onChange({ price: event.target.value.trim() })} />
@@ -154,6 +155,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
               <div><dt>分类</dt><dd>{editing.category === '鞋包' ? '鞋包（请编辑确认分类）' : editing.category}</dd></div>
               <div><dt>颜色</dt><dd>{editing.color}</dd></div>
               <div><dt>季节</dt><dd>{editing.season}</dd></div>
+              <div><dt>收纳位置</dt><dd>{editing.storageLocation || '未填写'}</dd></div>
               <div><dt>场合 / 风格</dt><dd>{editing.occasion}</dd></div>
               <div><dt>确认实穿</dt><dd>{editing.wears} 次</dd></div>
               {!!editing.legacyWears && <div><dt>历史参考</dt><dd>{editing.legacyWears} 次</dd></div>}

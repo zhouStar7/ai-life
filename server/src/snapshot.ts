@@ -15,7 +15,8 @@ import type { MealFoodItem, RecipeIngredient } from '../../shared/diet.js';
 
 export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpendingMonth(localDate(), process.env.AI_LIFE_MODE === 'demo')) {
   const owner = { memberId: currentMemberId() };
-  const [items, outfits, outfitPlans, wearLogs, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, state, profile, packingTemplates] = await Promise.all([
+  const [calendarEntries, items, outfits, outfitPlans, wearLogs, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, state, profile, packingTemplates] = await Promise.all([
+    db.calendarEntry.findMany({ where: owner, select: { date: true, occasion: true, note: true } }),
     db.wardrobeItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }),
     db.outfit.findMany({ where: owner, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     listPlans(db),
@@ -62,6 +63,7 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
     items: wardrobe.filter(item => item.status !== 'archived'),
     archivedItems: wardrobe.filter(item => item.status === 'archived'),
     outfitPlans,
+    calendarEntries,
     wearLogs,
     outfits: outfits.map(({ memberId: _memberId, itemIds, photo, ...outfit }) => ({
       ...outfit,

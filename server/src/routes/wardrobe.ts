@@ -14,9 +14,9 @@ import { readSnapshot } from '../snapshot.js';
 import { blankDraft, draftsFromOrder } from '../wardrobePlan.js';
 import { importTaobao } from '../taobaoImport.js';
 import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../shared/taobaoImport.js';
-import { isWardrobeCategory } from '../../../shared/wardrobe.js';
+import { defaultOccasion, isWardrobeCategory } from '../../../shared/wardrobe.js';
 
-type ItemBody = { name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
+type ItemBody = { storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
 
 function validItemFields(body: Partial<ItemBody>) {
   return typeof body === 'object' && !Array.isArray(body)
@@ -24,6 +24,7 @@ function validItemFields(body: Partial<ItemBody>) {
     && (body.category === undefined || isWardrobeCategory(body.category))
     && (body.color === undefined || (typeof body.color === 'string' && Boolean(body.color.trim())))
     && (body.season === undefined || typeof body.season === 'string')
+    && [body.storageLocation, body.homeRoomId, body.homeFurnitureId].every(v => v == null || (typeof v === 'string' && v.length <= 160))
     && (body.occasion === undefined || typeof body.occasion === 'string')
     && (body.price == null || yuanToCents(body.price) !== null);
 }
@@ -47,6 +48,7 @@ async function createItem(db: Prisma.TransactionClient, body: ItemBody, createdA
   await db.wardrobeItem.create({ data: {
     id: uid('w'), name: body.name.trim(), category: body.category, color: body.color.trim(),
     season: body.season?.trim() || '四季', occasion: body.occasion?.trim() || '通勤',
+    storageLocation: body.storageLocation?.trim(), homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
     ...await storeCovers(body.cover ?? '', body.originalCover), legacyWears: 0,
     priceCents: yuanToCents(body.price), wears: 0, createdAt,
   } });
@@ -58,6 +60,12 @@ function readItemIds(value: unknown): string[] {
 }
 
 export function registerWardrobe(app: Hono, db: PrismaClient) {
+  async function todayOccasion() {
+    const date = localDate();
+    const entry = await db.calendarEntry.findFirst({ where: { date }, select: { occasion: true } });
+    return entry?.occasion || defaultOccasion(date);
+  }
+
   registerWardrobeRecords(app, db);
 
   app.get('/api/items/:id/cover', async (c) => {
@@ -128,6 +136,8 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       const covers = replacing ? await storeCovers(body.cover!, sameOriginal ? undefined : original) : item;
       await tx.wardrobeItem.update({ where: { id }, data: {
         name: body.name?.trim(), category: body.category, season: body.season, color: body.color?.trim(), occasion: body.occasion,
+        storageLocation: body.storageLocation === null ? null : body.storageLocation?.trim(),
+        homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
         ...covers, ...(body.status === 'wearing' ? { status: 'wearing', archivedAt: null } : {}),
         priceCents: body.price === undefined ? undefined : yuanToCents(body.price),
       } });
@@ -337,7 +347,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const anchorItemId = c.req.query('anchorItemId')?.trim() || undefined;
     const excludeItemIds = (c.req.queries('excludeItemIds') ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean);
     const prompt = c.req.query('prompt')?.trim().slice(0, 200) || '';
-    const occasion = c.req.query('occasion')?.trim().slice(0, 40) || '';
+    const occasion = c.req.query('occasion')?.trim().slice(0, 40) ?? await todayOccasion();
     c.header('Cache-Control', 'private, no-store');
     return c.json(await suggestOutfit(
       config,
@@ -384,7 +394,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       anchorItemId: typeof body.anchorItemId === 'string' && body.anchorItemId.trim() ? body.anchorItemId.trim() : undefined,
       excludeItemIds: readItemIds(body.excludeItemIds),
       prompt: typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 200) : '',
-      occasion: typeof body.occasion === 'string' ? body.occasion.trim().slice(0, 40) : '',
+      occasion: typeof body.occasion === 'string' ? body.occasion.trim().slice(0, 40) : await todayOccasion(),
       avoidSets: Array.isArray(body.avoidSets) ? body.avoidSets.slice(0, 12) : [],
     }));
   });

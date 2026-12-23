@@ -1,3 +1,4 @@
+import { monthCounts } from '../../shared/calendar.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,8 @@ import { PrismaClient } from '@prisma/client';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { adviseOutfit, adviceFromModel, outfitFromModel, outfitsFromModel } from './adapters/outfit.js';
-import { resolveModelLook, adviseOutfitRules, isValidOutfitCombination, planOutfits } from '../../shared/wardrobe.js';
+import { defaultOccasion, resolveModelLook, adviseOutfitRules, isValidOutfitCombination, planOutfits } from '../../shared/wardrobe.js';
+import { localDate } from './localDate.js';
 import { createApp } from './app.js';
 import { openSession } from './auth.js';
 import { ensureMemberData } from './members.js';
@@ -164,12 +166,15 @@ test('suggestion and order drafts stay on the closet without a model', async () 
   assert.equal(blocked.status, 503);
   assert.equal(blocked.body.error, 'model_unavailable');
 
-  const suggested = await json('/api/wardrobe/suggestion');
+  const automatic = await json('/api/wardrobe/suggestion');
+  const explicit = await json('/api/wardrobe/suggestion?occasion=' + encodeURIComponent(defaultOccasion(localDate())));
+  assert.deepEqual(automatic.body.itemIds, explicit.body.itemIds);
+  const suggested = await json('/api/wardrobe/suggestion?occasion=');
   assert.deepEqual(suggested.body.itemIds, ['w1', 'w2', 'w5']);
   assert.doesNotMatch(suggested.body.reason, /实穿记录较少/);
   const refreshed = await json('/api/wardrobe/suggestion/refresh', { method: 'POST' });
   assert.equal(refreshed.status, 200);
-  const next = await json('/api/wardrobe/suggestion');
+  const next = await json('/api/wardrobe/suggestion?occasion=');
   assert.equal(next.status, 200);
   assertRotation(next.body.itemIds, suggested.body.itemIds);
   assert.doesNotMatch(next.body.reason, /实穿记录较少/);
@@ -593,4 +598,47 @@ test('5°C layers pair a base with outerwear and never two heavy sweaters', () =
   const looks = planOutfits([inner, a, b, pants, coat, shoe], { weatherLabel: '5°C 阴' }).options;
   assert.ok(looks.some(look => look.itemIds.includes(inner.id) && look.itemIds.includes(coat.id)));
   assert.ok(looks.every(look => !(look.itemIds.includes(a.id) && look.itemIds.includes(b.id))));
+});
+
+test('calendar scopes days, notes, historical weather and storage', async () => {
+  const date = '2024-02-29';
+  const write = (path: string, data: unknown, method = 'PUT') => json(path, { method, body: JSON.stringify(data) });
+  assert.equal(defaultOccasion('2024-02-29'), '通勤');
+  assert.equal(defaultOccasion('2024-03-02'), '休闲');
+  const entry = '/api/calendar/entries/' + date;
+  await db.meal.create({ data: { id: 'calendar-meal', date, slot: '午餐', name: '面', time: '12:00', kcal: 300, fat: 5, protein: 10, carb: 50 } });
+  await db.mealPlan.create({ data: { id: 'calendar-menu', date, slot: '午餐', title: '汤面' } });
+  await db.trip.create({ data: { id: 'calendar-trip', title: '上海', transport: '火车', startDate: '2024-02-28', endDate: '2024-03-01',
+    status: 'planned', dateLabel: '', tickets: '[]', timeline: '[]', packing: '[]' } });
+  await write('/api/wardrobe/plans', { date, itemIds: ['w1'], title: '会议' }, 'POST');
+  assert.equal((await write(entry, { occasion: '运动', note: '晨跑' })).status, 200);
+  assert.equal((await write(entry, { occasion: '正式', note: '会议' })).status, 200);
+  assert.equal((await json('/api/calendar?month=2024-13')).status, 400);
+  assert.equal((await json('/api/calendar?month=2024-02')).body.days.length, 29);
+  const log = await write('/api/wardrobe/wear-logs', { date, itemIds: ['w1'], confirmed: true, weatherSnapshot: '今日晴' }, 'POST');
+  const days = (await json('/api/calendar?date=' + date)).body.days;
+  assert.equal(days.length, 1);
+  assert.deepEqual(days[0].entry, { date, occasion: '正式', note: '会议' });
+  assert.equal(days[0].wearLogs[0].weatherSnapshot, null);
+  assert.equal(days[0].outfitPlans[0].title, '会议');
+  assert.equal(days[0].mealPlans[0].title, '汤面');
+  assert.equal(days[0].meals[0].name, '面');
+  assert.equal(days[0].trips[0].title, '上海');
+  const app = createApp(db, { auth: true });
+  const cookie = 'ailife=' + await openSession(db, 'wardrobe-peer');
+  const peer = await app.request('/api/calendar?date=' + date, { headers: { cookie } });
+  assert.deepEqual((await peer.json()).days[0], { date, entry: null, trips: [], outfitPlans: [], wearLogs: [], meals: [], mealPlans: [] });
+  assert.equal((await write('/api/wardrobe/wear-logs/' + log.body.id, {}, 'DELETE')).status, 200);
+  await write('/api/items/w1', { homeRoomId: 'room', homeFurnitureId: 'cabinet' }, 'PATCH');
+  const result = await write('/api/items/w1', { storageLocation: '  玄关  ' }, 'PATCH');
+  const item = result.body.snapshot.items.find((row: { id: string }) => row.id === 'w1');
+  assert.deepEqual([item.storageLocation, item.homeRoomId, item.homeFurnitureId], ['玄关', 'room', 'cabinet']);
+});
+
+test('month counts keep wardrobe and diet independent on shared dates and month boundaries', () => {
+  const date = '2026-12-22';
+  const wardrobe = monthCounts('2026-12', [{ date }, { date: '2027-01-01' }], [{ date }, { date }]);
+  const diet = monthCounts('2026-12', [{ date }, { date }, { date: '2026-12-23' }], [{ date }]);
+  assert.deepEqual([...wardrobe], [[date, { plans: 1, records: 2 }]]);
+  assert.deepEqual([...diet], [[date, { plans: 2, records: 1 }], ['2026-12-23', { plans: 1, records: 0 }]]);
 });

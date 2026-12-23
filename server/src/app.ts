@@ -21,6 +21,7 @@ import { registerSnapshot } from './routes/snapshot.js';
 import { registerSpending } from './routes/spending.js';
 import { registerTravel } from './routes/travel.js';
 import { registerVoice } from './routes/voice.js';
+import { registerCalendar } from './routes/calendar.js';
 import { registerWardrobe } from './routes/wardrobe.js';
 
 const publicAuth = new Set([
@@ -112,6 +113,7 @@ export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?:
   app.use('/api/*', mutations(rawDb));
   registerAuth(app, rawDb, options.auth === true);
   registerSnapshot(app, db);
+  registerCalendar(app, db);
   registerWardrobe(app, db);
   registerDiet(app, db);
   registerPantry(app, db);
