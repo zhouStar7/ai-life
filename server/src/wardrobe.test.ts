@@ -642,3 +642,41 @@ test('month counts keep wardrobe and diet independent on shared dates and month 
   assert.deepEqual([...wardrobe], [[date, { plans: 1, records: 2 }]]);
   assert.deepEqual([...diet], [[date, { plans: 2, records: 1 }], ['2026-12-23', { plans: 1, records: 0 }]]);
 });
+
+test('wear matching sends one photo, ranks only current active items and writes nothing', async () => {
+  const mock = new Hono();
+  let sent = '';
+  const piece = { category: '上衣', color: '紫色', name: '秘密格纹衫', material: '麻', fit: '修身' };
+  mock.post('/v1/chat/completions', async c => {
+    sent = await c.req.text();
+    const content = JSON.stringify([piece, { ...piece, category: '配饰', color: '紫色' }, {}]);
+    return c.json({ choices: [{ message: { content } }] });
+  });
+  const provider = serve({ fetch: mock.fetch, port: 0, hostname: '127.0.0.1' });
+  try {
+    if (!provider.listening) await new Promise<void>(resolve => provider.once('listening', resolve));
+    const address = provider.address();
+    assert.ok(address && typeof address !== 'string');
+    await db.profile.update({ where: { id: 'local' }, data: { modelBase: `http://127.0.0.1:${address.port}/v1` } });
+    for (let i = 0; i < 8; i++) {
+      await db.wardrobeItem.create({ data: { ...piece, id: 'match-' + i, memberId: i === 0 ? 'peer' : 'local',
+        status: i === 1 ? 'archived' : 'wearing', season: '春', occasion: '休闲', wears: 0, createdAt: localDate() } });
+    }
+    const before = await db.wardrobeItem.count();
+    const logs = await db.wearLog.count();
+    const image = 'data:image/png;base64,aaaa';
+    const { status, body } = await json('/api/wardrobe/wear-logs/match', { method: 'POST', body: JSON.stringify({ image }) });
+    assert.equal(status, 200);
+    assert.equal(sent.split(image).length, 2);
+    assert.doesNotMatch(sent, /秘密格纹衫|match-|白色牛津/);
+    assert.equal(body.length, 2);
+    assert.deepEqual(body[0].candidates.map((row: { id: string }) => row.id), ['match-2', 'match-3', 'match-4']);
+    assert.deepEqual(body[1].candidates, []);
+    assert.equal(await db.wardrobeItem.count(), before);
+    assert.equal(await db.wearLog.count(), logs);
+  } finally {
+    provider.close();
+    await db.wardrobeItem.deleteMany({ where: { id: { startsWith: 'match-' } } });
+    await db.profile.update({ where: { id: 'local' }, data: { modelBase: '' } });
+  }
+});

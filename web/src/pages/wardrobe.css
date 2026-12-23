@@ -1216,3 +1216,8 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
+
+.wear-review { display: grid; gap: 8px; padding-block: 12px; border-top: 1px solid var(--line); }
+.wear-review .wardrobe-facets button { display: inline-flex; align-items: center; gap: 6px; height: auto; white-space: normal; }
+.modal-backdrop:has(.modal[aria-label="顺手建档入库"]) { justify-items: end; }
+.modal[aria-label="顺手建档入库"] { margin-left: auto; height: 100%; max-height: 100%; }

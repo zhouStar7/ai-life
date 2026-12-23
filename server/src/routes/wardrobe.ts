@@ -3,6 +3,7 @@ import { standardize } from '../adapters/imageStandardize.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { adviseOutfit, resolveAdviceLook, suggestOutfit, suggestOutfits } from '../adapters/outfit.js';
+import { candidates, extractWear } from '../adapters/wearMatch.js';
 import { recognizeClothing } from '../adapters/vision.js';
 import { readJson, uid } from '../ids.js';
 import { isLocalDate, localDate } from '../localDate.js';
@@ -18,7 +19,7 @@ import { importTaobao } from '../taobaoImport.js';
 import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../shared/taobaoImport.js';
 import { defaultOccasion, isWardrobeCategory } from '../../../shared/wardrobe.js';
 
-type ItemBody = { standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
+type ItemBody = { fit?: string; material?: string; style?: string; standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
 
 function validItemFields(body: Partial<ItemBody>) {
   return typeof body === 'object' && !Array.isArray(body)
@@ -33,6 +34,7 @@ function validItemFields(body: Partial<ItemBody>) {
 
 function validItem(body: Partial<ItemBody> | null): body is ItemBody {
   return Boolean(body && body.name && body.category && body.color && validItemFields(body)
+    && [body.fit, body.material, body.style].every(v => v == null || (typeof v === 'string' && v.length <= 80))
     && (body.cover === undefined || body.cover === '' || mediaImage(body.cover))
     && (body.originalCover === undefined || body.originalCover === '' || (body.cover && mediaImage(body.originalCover, true))));
 }
@@ -48,7 +50,8 @@ async function storeCovers(cover: string, original?: string, standardized?: bool
 }
 
 async function createItem(db: Prisma.TransactionClient, body: ItemBody, createdAt: string) {
-  await db.wardrobeItem.create({ data: {
+  return db.wardrobeItem.create({ data: {
+    fit: body.fit, material: body.material, style: body.style,
     id: uid('w'), name: body.name.trim(), category: body.category, color: body.color.trim(),
     season: body.season?.trim() || '四季', occasion: body.occasion?.trim() || '通勤',
     storageLocation: body.storageLocation?.trim(), homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
@@ -98,6 +101,33 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     return c.json(await standardize(profile, image));
   });
 
+  app.post('/api/wardrobe/wear-logs/match', async c => {
+    const body = await c.req.json();
+    const memberId = currentMemberId();
+    let image = body?.image;
+    if (typeof body?.logId === 'string') {
+      const log = await db.wearLog.findFirst({ where: { memberId, id: body.logId } });
+      const source = log && await readPhoto(db, log.photo);
+      if (!source) return c.notFound();
+      image = 'data:' + source.mime + ';base64,' + source.bytes.toString('base64');
+    }
+    if (!photoData(image)) return c.json({ error: 'invalid' }, 400);
+    const profile = await db.profile.findUniqueOrThrow({ where: { id: 'local' } });
+    if (!profile.modelBase) return c.json({ error: 'model_unavailable' }, 503);
+    let pieces;
+    try {
+      pieces = await extractWear({ baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName }, image);
+    } catch {
+      return c.json({ error: 'model_unavailable' }, 503);
+    }
+    if (!pieces.length) return c.json({ error: 'unreadable' }, 422);
+    const items = await db.wardrobeItem.findMany({
+      where: { memberId, status: { not: 'archived' } },
+      select: { id: true, category: true, name: true, color: true, style: true, occasion: true, fit: true, material: true },
+    });
+    return c.json(pieces.map(piece => ({ piece, candidates: candidates(piece, items) })));
+  });
+
   app.post('/api/wardrobe/recognize', async (c) => {
     const body = await c.req.json();
     const image = body?.image;
@@ -125,8 +155,8 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const body = await c.req.json();
     if (!validItem(body)) return c.json({ error: 'invalid' }, 400);
     const { createdAt } = body as ItemBody & { createdAt?: unknown };
-    await db.$transaction((tx) => createItem(tx, body, isLocalDate(createdAt) ? createdAt : localDate()));
-    return c.json({ snapshot: await readSnapshot(db) });
+    const item = await db.$transaction((tx) => createItem(tx, body, isLocalDate(createdAt) ? createdAt : localDate()));
+    return c.json({ itemId: item.id, snapshot: await readSnapshot(db) });
   });
 
   app.post('/api/items/batch', async (c) => {
