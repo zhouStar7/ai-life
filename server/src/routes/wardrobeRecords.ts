@@ -1,3 +1,4 @@
+import { readLayers } from '../../../shared/wardrobeLayout.js';
 import type { PrismaClient } from '@prisma/client';
 import type { Context, Hono } from 'hono';
 import { readJson, uid } from '../ids.js';
@@ -41,11 +42,13 @@ export function registerWardrobeRecords(app: Hono, db: PrismaClient) {
       const date = body.date ?? previous?.date;
       const retained = readJson<string[]>(previous?.itemIds ?? '[]', []);
       const ids = [...new Set<string>(body.itemIds ?? retained)];
+      const layoutJson = body.layoutJson ?? (ids.length === retained.length ? previous?.layoutJson : undefined) ?? '[]';
+      if (!readLayers(layoutJson, ids.length)) return 400;
       if (!date || !ids.length || !await closetHasIds(tx, ids, retained)) return 400;
       if (body.tripId != null && !await tx.trip.findUnique({ where: { id: body.tripId } })) return 400;
       const data = {
         date, itemIds: JSON.stringify(ids), title: body.title?.trim().slice(0, 100), occasion: body.occasion,
-        weatherSummary: body.weatherSummary, source: body.source, tripId: body.tripId, layoutJson: body.layoutJson,
+        weatherSummary: body.weatherSummary, source: body.source, tripId: body.tripId, layoutJson,
       };
       if (previous) return (await tx.outfitPlan.update({ where: { id }, data })).id;
       return (await tx.outfitPlan.create({ data: { id: uid('plan'), ...data } })).id;

@@ -1,3 +1,4 @@
+import { api } from './api/client';
 import { MAX_COVER_DATA_LENGTH, MAX_ORIGINAL_BYTES } from '../../shared/wardrobe';
 import type { ClothingDraft } from './types';
 import { blankDraft } from './wardrobePlan';
@@ -26,17 +27,53 @@ export async function coverFromFile(file: File) {
   }
 }
 
+export async function standardPhoto(input: { image: string } | { itemId: string }) {
+  try {
+    const result = await api<{ cover?: string }>('/api/wardrobe/standardize', {
+      method: 'POST', body: JSON.stringify(input),
+    }, 34000);
+    if (!result.cover) return null;
+    const image = new Image();
+    image.src = result.cover;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const size = 720;
+    canvas.width = canvas.height = size;
+    const scale = size / Math.max(image.width, image.height);
+    const w = Math.round(image.width * scale);
+    const h = Math.round(image.height * scale);
+    ctx.drawImage(image, 0, 0, w, h);
+    const pixels = ctx.getImageData(0, 0, w, h).data;
+    let left = w, top = h, right = -1, bottom = -1, transparent = false;
+    for (let i = 0; i < w * h; i++) {
+      if (pixels[i * 4 + 3] < 16) { transparent = true; continue; }
+      const x = i % w, y = Math.floor(i / w);
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    if (!transparent || right < left) return null;
+    const ratio = 0.9 * size / Math.max(right - left + 1, bottom - top + 1);
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(image, (size - (left + right + 1) * ratio) / 2, (size - (top + bottom + 1) * ratio) / 2, w * ratio, h * ratio);
+    const cover = canvas.toDataURL('image/webp', 0.92);
+    return cover.length <= MAX_COVER_DATA_LENGTH ? cover : null;
+  } catch { return null; }
+}
+
 export async function itemPhotosFromFile(file: File) {
   if (file.size > MAX_ORIGINAL_BYTES) throw new Error('原图不能超过 16 MB。');
-  const cover = await coverFromFile(file);
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return { cover, originalCover: cover };
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('请选择 PNG、JPEG 或 WebP 图片。');
+  const preview = await coverFromFile(file);
   const originalCover = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-  return { cover, originalCover };
+  const cover = await standardPhoto({ image: preview });
+  return { cover: cover ?? preview, originalCover, standardized: Boolean(cover) };
 }
 
 export async function readClothingPhotos(files: File[], recognize: (image: string) => Promise<ClothingDraft | 'manual' | null>) {

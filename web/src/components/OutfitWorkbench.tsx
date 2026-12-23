@@ -15,6 +15,9 @@ import type {
   WardrobeItem,
 } from '../types';
 import { Icon } from './Icon';
+import { FreeformCanvas } from './FreeformCanvas';
+import { Select } from './ui/select';
+import { fitLayers, readLayers, stepHistory, type Layer } from '../../../shared/wardrobeLayout';
 import { OutfitCollage } from './OutfitCollage';
 import { Empty } from './ui';
 
@@ -39,10 +42,15 @@ function shiftDate(base: string, days: number) {
   return localDate(date);
 }
 
+type Frame = { ids: string[]; layers: Layer[] };
 interface EditorHistory {
-  past: string[][];
-  present: string[];
-  future: string[][];
+  past: Frame[];
+  present: Frame;
+  future: Frame[];
+}
+
+function fresh(ids: string[], layers: Layer[] = []): EditorHistory {
+  return { past: [], present: { ids, layers }, future: [] };
 }
 
 export function OutfitWorkbench({
@@ -86,7 +94,9 @@ export function OutfitWorkbench({
   const [response, setResponse] = useState<{ key: string; seq: number; data: OutfitSuggestionsPayload } | null>(null);
   const [selectedCandidateIdx, setSelectedCandidateIdx] = useState(0);
 
-  const [history, setHistory] = useState<EditorHistory>({ past: [], present: [], future: [] });
+  const [history, setHistory] = useState<EditorHistory>(fresh([]));
+  const [free, setFree] = useState(false);
+  const [opened, setOpened] = useState('');
   const [selectedSlotItemId, setSelectedSlotItemId] = useState<string | null>(null);
   const [addingCategory, setAddingCategory] = useState<WardrobeCategory | null>(null);
 
@@ -130,7 +140,9 @@ export function OutfitWorkbench({
     setResponse({ key: queryKey, seq, data: result });
     setSelectedCandidateIdx(0);
     const firstIds = result.options[0]?.itemIds ?? [];
-    setHistory({ past: [], present: firstIds, future: [] });
+    setHistory(fresh(firstIds));
+    setOpened('');
+    setFree(false);
     setSelectedSlotItemId(null);
     setAddingCategory(null);
     setPreviewSwap(null);
@@ -153,18 +165,19 @@ export function OutfitWorkbench({
   const activeCandidate = candidates[selectedCandidateIdx] ?? candidates[0] ?? null;
 
   const currentItems = useMemo(
-    () => history.present.map(id => itemsById.get(id)).filter((item): item is WardrobeItem => Boolean(item)),
-    [history.present, itemsById],
+    () => history.present.ids.map(id => itemsById.get(id)).filter((item): item is WardrobeItem => Boolean(item)),
+    [history.present.ids, itemsById],
   );
-  const currentSignature = useMemo(() => [...history.present].sort().join(','), [history.present]);
+  const currentSignature = useMemo(() => [...history.present.ids].sort().join(','), [history.present.ids]);
   const adviceStale = Boolean(advice && adviceKey && adviceKey !== currentSignature);
 
   const pushItems = useCallback((nextIds: string[]) => {
     setHistory(prev => {
-      if (prev.present.length === nextIds.length && prev.present.every((id, i) => id === nextIds[i])) return prev;
+      if (prev.present.ids.length === nextIds.length && prev.present.ids.every((id, i) => id === nextIds[i])) return prev;
       return {
         past: [...prev.past.slice(-29), prev.present],
-        present: nextIds,
+        present: { ids: nextIds, layers: prev.present.layers.length
+          ? fitLayers(prev.present.ids, nextIds, prev.present.layers) : [] },
         future: [],
       };
     });
@@ -177,30 +190,14 @@ export function OutfitWorkbench({
   const handleUndo = useCallback(() => {
     setSelectedSlotItemId(null);
     setAddingCategory(null);
-    setHistory(prev => {
-      if (!prev.past.length) return prev;
-      const previous = prev.past[prev.past.length - 1];
-      return {
-        past: prev.past.slice(0, -1),
-        present: previous,
-        future: [prev.present, ...prev.future],
-      };
-    });
+    setHistory(prev => stepHistory(prev, 'undo'));
     setPreviewSwap(null);
   }, []);
 
   const handleRedo = useCallback(() => {
     setSelectedSlotItemId(null);
     setAddingCategory(null);
-    setHistory(prev => {
-      if (!prev.future.length) return prev;
-      const next = prev.future[0];
-      return {
-        past: [...prev.past, prev.present],
-        present: next,
-        future: prev.future.slice(1),
-      };
-    });
+    setHistory(prev => stepHistory(prev, 'redo'));
     setPreviewSwap(null);
   }, []);
 
@@ -225,7 +222,9 @@ export function OutfitWorkbench({
     if (response?.seq !== requestSeq.current) return;
     selectionSeq.current++;
     setSelectedCandidateIdx(idx);
-    setHistory({ past: [], present: next.itemIds, future: [] });
+    setHistory(fresh(next.itemIds));
+    setOpened('');
+    setFree(false);
     setSelectedSlotItemId(null);
     setAddingCategory(null);
     setPreviewSwap(null);
@@ -276,24 +275,24 @@ export function OutfitWorkbench({
     return store.items.filter(candidate => {
       if (candidate.id === selectedSlotItem.id) return false;
       if (excludeSet.has(candidate.id)) return false;
-      if (history.present.includes(candidate.id)) return false;
+      if (history.present.ids.includes(candidate.id)) return false;
       const cat = migrateLegacyCategory(candidate.category, candidate.name);
       if (cat === '鞋包') return false;
       if (cat !== selectedCategory || selectedSlotItem.id === anchorItemId) return false;
       const nextItems = currentItems.map(item => (item.id === selectedSlotItem.id ? candidate : item));
       return isValidOutfitCombination(nextItems, true);
     });
-  }, [anchorItemId, selectedSlotItem, validExcludes, store.items, history.present, currentItems]);
+  }, [anchorItemId, selectedSlotItem, validExcludes, store.items, history.present.ids, currentItems]);
 
   function replacePiece(oldId: string, newId: string) {
-    const next = history.present.map(id => (id === oldId ? newId : id));
+    const next = history.present.ids.map(id => (id === oldId ? newId : id));
     pushItems(next);
     setSelectedSlotItemId(newId);
   }
 
   function removePiece(oldId: string) {
-    if (history.present.length <= 1) return;
-    const next = history.present.filter(id => id !== oldId);
+    if (history.present.ids.length <= 1) return;
+    const next = history.present.ids.filter(id => id !== oldId);
     pushItems(next);
     if (selectedSlotItemId === oldId) setSelectedSlotItemId(null);
   }
@@ -309,34 +308,34 @@ export function OutfitWorkbench({
       if (cat === '半身裙' && cats.has('裤装')) return false;
       if (cat === '上衣' && currentItems.filter(i => migrateLegacyCategory(i.category, i.name) === '上衣').length >= 2) return false;
       if (['外套', '鞋', '包袋', '裤装', '半身裙'].includes(cat) && cats.has(cat)) return false;
-      return store.items.some(item => !excludeSet.has(item.id) && !history.present.includes(item.id) && migrateLegacyCategory(item.category, item.name) === cat);
+      return store.items.some(item => !excludeSet.has(item.id) && !history.present.ids.includes(item.id) && migrateLegacyCategory(item.category, item.name) === cat);
     });
-  }, [currentItems, validExcludes, store.items, history.present]);
+  }, [currentItems, validExcludes, store.items, history.present.ids]);
 
   const addableItems = useMemo(() => {
     if (!addingCategory) return [];
     const excludeSet = new Set(validExcludes);
     return store.items.filter(item => {
-      if (excludeSet.has(item.id) || history.present.includes(item.id)) return false;
+      if (excludeSet.has(item.id) || history.present.ids.includes(item.id)) return false;
       if (migrateLegacyCategory(item.category, item.name) !== addingCategory) return false;
       return isValidOutfitCombination([...currentItems, item], true);
     });
-  }, [addingCategory, validExcludes, store.items, history.present, currentItems]);
+  }, [addingCategory, validExcludes, store.items, history.present.ids, currentItems]);
 
   function addPiece(newId: string) {
-    pushItems([...history.present, newId]);
+    pushItems([...history.present.ids, newId]);
     setAddingCategory(null);
   }
 
   async function requestAdvice() {
-    if (!history.present.length) return;
+    if (!history.present.ids.length) return;
     const seq = requestSeq.current;
     const selection = selectionSeq.current;
     setAdvising(true);
     setPreviewSwap(null);
     try {
       const result = await store.adviseOutfit({
-        itemIds: history.present,
+        itemIds: history.present.ids,
         weatherLabel,
         prompt: activePrompt,
         occasion: occasion === '不限' ? (activeCandidate?.occasion ?? '') : occasion,
@@ -352,7 +351,7 @@ export function OutfitWorkbench({
   }
 
   function applySwapFromAdvisor(swap: OutfitSwapSuggestion) {
-    const next = history.present.map(id => (id === swap.replaceItemId ? swap.replacementItemId : id));
+    const next = history.present.ids.map(id => (id === swap.replaceItemId ? swap.replacementItemId : id));
     pushItems(next);
     setPreviewSwap(null);
   }
@@ -366,19 +365,34 @@ export function OutfitWorkbench({
   }, [previewSwap, currentItems, itemsById]);
 
   const activeTitle = currentItems.map(item => item.name).join(' · ') || '自定义搭配';
-  const alreadyPlanned = useMemo(
-    () => history.present.length > 0 && store.outfitPlans.some(plan => plan.date === targetDate && samePieces(plan.itemIds, history.present)),
-    [store.outfitPlans, targetDate, history.present],
-  );
-  const alreadySavedTemplate = useMemo(
-    () => history.present.length > 0 && store.outfits.some(outfit => !outfit.date && samePieces(outfit.itemIds, history.present)),
-    [store.outfits, history.present],
-  );
-
+  const plans = store.outfitPlans.filter(plan => plan.date === targetDate);
+  const saved = plans.find(plan => plan.id === opened) ?? plans.find(plan => samePieces(plan.itemIds, history.present.ids));
+  const layers = history.present.layers.length ? history.present.layers : fitLayers([], history.present.ids, []);
+  const layoutJson = JSON.stringify(free ? layers : history.present.layers);
+  const alreadyPlanned = !!saved && samePieces(saved.itemIds, history.present.ids)
+    && (layoutJson === '[]' || (saved.layoutJson ?? '[]') === layoutJson);
+  const available = plans.filter(plan => plan.itemIds.length && plan.itemIds.every(id => itemsById.has(id))
+    && readLayers(plan.layoutJson ?? '[]', plan.itemIds.length)?.length);
+  const templates = store.outfits.filter(row => !row.date && row.favorite && row.itemIds.length
+    && row.itemIds.every(id => itemsById.has(id)) && readLayers(row.layoutJson ?? '[]', row.itemIds.length)?.length);
+  function openCanvas(id: string, template = false) {
+    const plan = (template ? templates : available).find(row => row.id === id);
+    if (!plan) return;
+    setHistory(fresh(plan.itemIds, readLayers(plan.layoutJson!, plan.itemIds.length)!));
+    setOpened(template ? '' : id);
+    setFree(true);
+    setSelectedSlotItemId(null);
+    setAddingCategory(null);
+    setPreviewSwap(null);
+    setAdvice(null);
+  }
+  const template = store.outfits.find(row => !row.date && row.favorite && samePieces(row.itemIds, history.present.ids));
+  const alreadySavedTemplate = !!template && (layoutJson === '[]' ||
+    (template.layoutJson === layoutJson && template.itemIds.every((id, i) => id === history.present.ids[i])));
   function canSave() {
     return !store.saving && activeCandidate && response?.seq === requestSeq.current &&
-      history.present.length > 0 && history.present.every(id => itemsById.has(id) && !validExcludes.includes(id)) &&
-      (!anchorItemId || history.present.includes(anchorItemId));
+      history.present.ids.length > 0 && history.present.ids.every(id => itemsById.has(id) && !validExcludes.includes(id)) &&
+      (!anchorItemId || history.present.ids.includes(anchorItemId));
   }
 
   async function handleSavePlan() {
@@ -386,21 +400,26 @@ export function OutfitWorkbench({
     await store.savePlan({
       date: targetDate,
       title: activeTitle.slice(0, 100),
-      itemIds: history.present,
+      itemIds: history.present.ids,
       occasion: occasion === '不限' ? (activeCandidate?.occasion || '日常') : occasion,
       source: activeCandidate?.source === 'model' ? 'ai-workbench' : 'workbench',
-      weatherSummary: weatherLabel,
-    });
+      weatherSummary: weatherLabel, layoutJson,
+    }, saved?.id);
   }
 
   async function handleSaveTemplate() {
     if (!canSave() || alreadySavedTemplate) return;
+    if (template) {
+      await store.updateOutfit(template.id, { itemIds: history.present.ids, layoutJson });
+      return;
+    }
     await store.addOutfit({
+      layoutJson,
       name: activeTitle.slice(0, 80),
-      itemIds: history.present,
+      itemIds: history.present.ids,
       date: '',
       favorite: true,
-      allowDuplicate: false,
+      allowDuplicate: true,
     });
   }
 
@@ -628,13 +647,13 @@ export function OutfitWorkbench({
       </section>
 
       {/* Active Editor + AI Advisor Split */}
-      {activeCandidate && history.present.length > 0 && (
+      {activeCandidate && history.present.ids.length > 0 && (
         <section className="workbench-editor-grid" aria-label="搭配编辑器与 AI 穿搭顾问">
           {/* Left: Interactive Collage + Same-Category Instant Replacement */}
           <div className="card workbench-editor-panel">
             <header className="workbench-editor-head">
               <div>
-                <span className="workbench-kicker">自动排版工作台 · 点击任意单品即时替换</span>
+                <span className="workbench-kicker">{free ? '拖动单品调整位置 · 点击替换' : '自动排版工作台 · 点击任意单品即时替换'}</span>
                 <h2>{activeTitle}</h2>
               </div>
               <div className="workbench-history-actions">
@@ -661,7 +680,20 @@ export function OutfitWorkbench({
               </div>
             </header>
 
-            <OutfitCollage
+            <div className="canvas-modes">
+              <button className={free ? 'btn-ghost small' : 'btn small'} aria-pressed={!free} onClick={() => setFree(false)}>自动排版</button>
+              <button className={free ? 'btn small' : 'btn-ghost small'} aria-pressed={free} onClick={() => setFree(true)}>自由画布</button>
+              {!!available.length && <Select label="重开计划" value="" placeholder="重开已存画布"
+                options={available.map(plan => ({ value: plan.id, label: plan.title || plan.date }))} onValueChange={openCanvas} />}
+              {!!templates.length && <Select label="重开收藏模板" value="" placeholder="重开收藏模板"
+                options={templates.map(row => ({ value: row.id, label: row.name }))} onValueChange={id => openCanvas(id, true)} />}
+            </div>
+            {free && currentItems.length === layers.length ? <FreeformCanvas items={currentItems} layers={layers}
+              selected={selectedSlotItemId} select={id => { setSelectedSlotItemId(id); setAddingCategory(null); }}
+              change={next => setHistory(prev => ({
+                past: [...prev.past.slice(-29), { ...prev.present, layers }],
+                present: { ...prev.present, layers: next }, future: [],
+              }))} /> : <OutfitCollage
               items={currentItems}
               variant="editor"
               selectedItemId={selectedSlotItemId}
@@ -671,7 +703,7 @@ export function OutfitWorkbench({
                 setAddingCategory(null);
                 setSelectedSlotItemId(prev => (prev === item.id ? null : item.id));
               }}
-            />
+            />}
 
             {/* Instant Same-Category Swapper */}
             {selectedSlotItem && (
@@ -700,7 +732,7 @@ export function OutfitWorkbench({
                     >
                       <Icon name="ban" />本次不用这件
                     </button>
-                    {history.present.length > 1 && selectedSlotItem.id !== anchorItemId && (
+                    {history.present.ids.length > 1 && selectedSlotItem.id !== anchorItemId && (
                       <button type="button" className="btn-text small" onClick={() => removePiece(selectedSlotItem.id)}>
                         移出本套
                       </button>
@@ -804,7 +836,7 @@ export function OutfitWorkbench({
                   disabled={loading || store.saving || alreadySavedTemplate}
                   onClick={() => { void handleSaveTemplate(); }}
                 >
-                  <Icon name="star" />{alreadySavedTemplate ? '已收藏为模板' : '收藏为模板'}
+                  <Icon name="star" />{alreadySavedTemplate ? '已收藏为模板' : template ? '更新模板布局' : '收藏为模板'}
                 </button>
               </div>
               <p className="wardrobe-meta">
@@ -886,7 +918,7 @@ export function OutfitWorkbench({
                         const newItem = itemsById.get(swap.replacementItemId);
                         if (!oldItem || !newItem) return null;
                         const isPreviewing = previewSwap?.id === swap.id;
-                        const canPreview = !adviceStale && history.present.includes(swap.replaceItemId);
+                        const canPreview = !adviceStale && history.present.ids.includes(swap.replaceItemId);
                         return (
                           <li key={swap.id} className={`advisor-swap-item ${isPreviewing ? 'is-previewing' : ''}`}>
                             <div className="advisor-swap-title">

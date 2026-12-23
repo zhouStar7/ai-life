@@ -6,7 +6,7 @@ import { taobaoBookmark } from '../taobaoBookmark';
 import type { ImportDraft } from '../wardrobeImport';
 import { useStore } from '../store';
 import { CATEGORIES, type ClothingDraft, type WardrobeCategory, type WardrobeItem } from '../types';
-import { itemPhotosFromFile } from '../wardrobePhotos';
+import { itemPhotosFromFile, standardPhoto } from '../wardrobePhotos';
 import { blankDraft, similarItems } from '../wardrobePlan';
 import { Icon } from './Icon';
 import { Field, Modal } from './ui';
@@ -79,7 +79,23 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
   const photo = useRef<HTMLInputElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const visitedDetail = useRef(false);
+  const [original, setOriginal] = useState(false);
+  const [retryMessage, setRetryMessage] = useState('');
   const busy = reading || store.saving;
+  async function retry() {
+    if (!editing || busy) return;
+    setReading(true);
+    setRetryMessage('');
+    try {
+      const cover = await standardPhoto({ itemId: editing.id });
+      if (!cover || !await store.updateItem({ ...editing, cover, standardized: true, originalCover: editing.originalCover ?? '' })) {
+        setRetryMessage(store.imageModel.configured ? '生成失败，已保留现有照片。' : '请先在设置中配置图片模型。');
+        return;
+      }
+      setOriginal(false);
+      setFailedCover(undefined);
+    } finally { setReading(false); }
+  }
   const similar = view === 'edit' ? similarItems(store.items, draft, editing?.id) : [];
   const archived = editing?.status === 'archived';
   const inUse = editing && [...store.outfits, ...store.outfitPlans, ...store.wearLogs].some(row => row.itemIds.includes(editing.id));
@@ -122,7 +138,11 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
     if (busy || !draft.name.trim() || !draft.color.trim() || !validPrice(draft.price)) return;
     const payload = itemPayload(draft);
     if (editing) {
-      if (await store.updateItem({ ...editing, ...payload })) setView('detail');
+      if (await store.updateItem({ ...editing, ...payload })) {
+        setRetryMessage('');
+        setOriginal(false);
+        setView('detail');
+      }
     } else if (await store.addItem(payload)) {
       onAdded?.();
       onClose();
@@ -147,10 +167,17 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
           <div className="wardrobe-detail">
             <div className="wardrobe-detail-image" aria-hidden="true">
               {editing.cover && editing.cover !== failedCover ? (
-                <img src={editing.cover} alt="" onError={() => setFailedCover(editing.cover)} />
+                <img src={original && editing.originalCover ? editing.originalCover : editing.cover} alt="" onError={() => setFailedCover(editing.cover)} />
               ) : <Icon name="wardrobe" />}
             </div>
             <h3>{editing.name}</h3>
+            {editing.cover && <div className="photo-status">
+              <span role="status">{reading ? '正在生成透明标准图…' : retryMessage || (editing.standardized ? '透明标准图已生成' : '已保留原图 · 暂无透明标准图')}</span>
+              {editing.originalCover && <button className="btn-text small" disabled={busy} onClick={() => setOriginal(!original)}>
+                {original ? (editing.standardized ? '查看标准图' : '查看封面') : '查看原图'}
+              </button>}
+              <button className="btn-ghost small" disabled={busy} onClick={retry}>{editing.standardized ? '重新生成' : '重试标准化'}</button>
+            </div>}
             <dl>
               <div><dt>分类</dt><dd>{editing.category === '鞋包' ? '鞋包（请编辑确认分类）' : editing.category}</dd></div>
               <div><dt>颜色</dt><dd>{editing.color}</dd></div>
@@ -197,6 +224,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
                 <div>
                   <strong>{reading ? '处理照片中…' : draft.cover ? '点照片可以更换' : '单品照片（选填）'}</strong>
                   {draft.cover && <button type="button" className="btn-text small" disabled={busy} onClick={() => patch({ cover: '', originalCover: '' })}>移除照片</button>}
+                  {draft.cover && draft.cover.startsWith('data:') && <p className="muted">{draft.standardized ? '已生成透明标准图' : '已保留原图，可入库后重试标准化'}</p>}
                   {photoError && <p role="alert" className="entry-error">{photoError}</p>}
                 </div>
               </div>

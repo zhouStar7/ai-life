@@ -54,7 +54,7 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
   const sceneBook = readSceneBook(session.haScenes);
 
   const wardrobe = items.map(({ memberId: _memberId, cover, originalCover, priceCents, ...item }) => ({
-    ...item, cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
+    ...item, standardized: cover.startsWith('media:wardrobe-cutout/'), cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
     price: priceCents === null ? null : centsToYuan(priceCents),
   }));
   const today = localDate();

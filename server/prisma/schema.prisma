@@ -150,6 +150,7 @@ model WardrobePhoto {
 }
 
 model Outfit {
+  layoutJson String?
   id       String  @id
   memberId String  @default("local")
   name     String
