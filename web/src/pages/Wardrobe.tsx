@@ -6,7 +6,7 @@ import { modelDestination } from '../../../shared/modelEndpoint';
 import { TAOBAO_IMPORT_HASH, type TaobaoProduct } from '../../../shared/taobaoImport';
 import { Icon } from '../components/Icon';
 import { WardrobeCalendar } from '../components/WardrobeCalendar';
-import { BatchModal, ItemModal, OrderModal } from '../components/WardrobeEntry';
+import { Inspiration, BatchModal, ItemModal, OrderModal } from '../components/WardrobeEntry';
 import { Empty, Progress } from '../components/ui';
 import { colorHex, monthExpenses, reportMonth, sumAmount, yuan } from '../format';
 import { isLocalDate, useLocalDate } from '../localDate';
@@ -143,6 +143,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
   const today = useLocalDate();
   const tabs = ['穿搭', '单品', '日历', '想买'] as const;
   const [tab, setTab] = useState<typeof tabs[number]>(['#wardrobe-saved','#wear-photo'].includes(location.hash) ? '日历' : '穿搭');
+  const [replica, setReplica] = useState<import('../wardrobePhotos').Replica>();
   const [anchor, setAnchor] = useState<string | null>(null);
   const [category, setCategory] = useState<Filter>('全部');
   const [sort, setSort] = useState<SortKey>('new');
@@ -270,6 +271,9 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
             )}
           </div>
           <div className="row-actions wardrobe-intake">
+            <Inspiration onDrafts={(rows, note) => setBatch({ rows, note })} onLook={look => {
+              setReplica(look); setAnchor(null); setTab('穿搭'); setArchived(false);
+            }} />
             {photoButton('photo-item')}
             <button type="button" className="btn-ghost" disabled={reading} onClick={() => { setBookmarkError(''); setOrder({}); }}><Icon name="clipboard" />粘贴订单</button>
             <button type="button" className="btn" data-testid="add-item" disabled={reading} onClick={() => setEditor({ draft: 'new' })}><Icon name="plus" />添加单品</button>
@@ -279,7 +283,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
         <nav className="closet-tabs" aria-label="衣橱视图">
           {tabs.map(name => <button key={name} aria-pressed={tab === name} onClick={() => { setTab(name); setArchived(false); }}>{name}</button>)}
         </nav>
-        {tab === '穿搭' && <OutfitWorkbench anchorItemId={anchor} onChangeAnchor={setAnchor}
+        {tab === '穿搭' && <OutfitWorkbench replica={replica} anchorItemId={anchor} onChangeAnchor={setAnchor}
           onOpenItem={itemId => setEditor({ itemId })} onGoItems={() => setTab('单品')}
           onGoCalendar={date => { setSelectedOutfitDate(date); setTab('日历'); }} />}
         {tab === '想买' && <div className="card"><Empty title="暂无想买的单品" desc="想买清单将在后续版本开放。待购衣物不会参与日常推荐。" /></div>}

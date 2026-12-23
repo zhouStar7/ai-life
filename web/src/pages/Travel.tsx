@@ -1,8 +1,9 @@
+import { api } from '../api/client';
 import { useState } from 'react';
 import { useLocalDate } from '../localDate';
 import { reportMonth, monthExpenses, sumAmount, yuan } from '../format';
 import { modelDestination } from '../../../shared/modelEndpoint';
-import { tripDateLabel, tripStatus, type TripDates } from '../../../shared/trips';
+import { tripLooksByDate, tripDateLabel, tripStatus, type TripDates } from '../../../shared/trips';
 import { useStore } from '../store';
 import type { ItineraryDraft, Trip, TripChain } from '../types';
 import { Empty, Field, Modal, Progress, SpendCard } from '../components/ui';
@@ -61,6 +62,7 @@ export function TravelPage() {
                 </div>
                 <button type="button" className="btn-text" onClick={() => store.removeTrip(trip.id)}>删除行程</button>
               </div>
+              <TravelLooks key={trip.id} trip={trip} />
               <div className="travel-columns">
                 <section>
                   <h3 className="section-title">时间线</h3>
@@ -331,4 +333,54 @@ function TripModal({ today, onClose }: { today: string; onClose: () => void }) {
       </form>
     </Modal>
   );
+}
+
+type DailyLook = { source?: string; date: string; title: string; itemIds: string[]; weatherSummary?: string };
+function TravelLooks({ trip }: { trip: Trip }) {
+  const store = useStore();
+  const [city, setCity] = useState(trip.destination || trip.title.match(/北京|上海|杭州|广州|深圳|成都|哈尔滨|长春|沈阳|三亚|海口/)?.[0] || '');
+  const [startDate, setStart] = useState(trip.startDate ?? '');
+  const [endDate, setEnd] = useState(trip.endDate ?? '');
+  const [preview, setPreview] = useState<{ days: DailyLook[]; token: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const saved = store.outfitPlans.filter(p => p.tripId === trip.id);
+  const days = preview?.days ?? tripLooksByDate(saved, trip.startDate ?? '', trip.endDate ?? '');
+  const counts = new Map<string, number>();
+  for (const day of days) for (const id of new Set(day.itemIds)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const names = new Map([...store.items, ...store.archivedItems].map(i => [i.id, i.name]));
+  const shared = [...counts].filter(([, count]) => count > 1);
+  async function generate() {
+    setBusy(true);
+    setError('');
+    try {
+      setPreview(await api<{ days: DailyLook[]; token: string }>('/api/trips/outfit-preview', {
+        method: 'POST', body: JSON.stringify({ tripId: trip.id, city, startDate, endDate }),
+      }, 34000));
+    } catch { setError('预览失败，请检查目的地和日期，行程最多 366 天。'); }
+    finally { setBusy(false); }
+  }
+  return <section className="stack" style={{ marginBottom: 24 }}>
+    <h3 className="section-title">少带多搭 · 每日穿搭</h3>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(145px,1fr))', gap: 12 }}
+      onChange={() => { setPreview(undefined); setError(''); }}>
+      <Field label="目的地"><input disabled={busy || store.saving} maxLength={60} value={city} onChange={e => setCity(e.target.value)} /></Field>
+      <Field label="出发"><input disabled={busy || store.saving} type="date" value={startDate} onChange={e => setStart(e.target.value)} /></Field>
+      <Field label="返回"><input disabled={busy || store.saving} type="date" min={startDate} value={endDate} onChange={e => setEnd(e.target.value)} /></Field>
+    </div>
+    <div className="row-actions">
+      <button className="btn-ghost small" disabled={busy || store.saving || !city.trim() || !startDate || endDate < startDate} onClick={generate}>{busy ? '查询天气中…' : '按目的地天气预览'}</button>
+      {preview && <button className="btn small" disabled={store.saving || busy || !counts.size} onClick={async () => {
+        if (await store.saveTripLooks(trip.id, preview.token)) setPreview(undefined);
+        else setError('请重新预览后保存。');
+      }}>更新行程与计划</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {!!days.length && <p className="muted">共 {counts.size} 件 · 跨天共用 {shared.map(([id,count]) => (names.get(id) ?? '已归档') + ' × ' + count + '天').join('、') || '暂无'} · 不计穿次</p>}
+    {!!counts.size && <p>行李单品 · {[...counts.keys()].map(id => names.get(id) ?? '已归档').join('、')}</p>}
+    {days.map(day => <div key={day.date}><strong>{day.date}　{day.weatherSummary}</strong>
+      <p>{day.source !== undefined && day.source !== 'travel-daily'
+        ? '保留手动方案 · ' + [day.title, [...new Set(day.itemIds)].map(id => names.get(id) ?? '已归档').join(' · ')].filter(Boolean).join(' / ')
+        : day.title || '暂无合适衣物，请补充衣橱'}</p></div>)}
+  </section>;
 }

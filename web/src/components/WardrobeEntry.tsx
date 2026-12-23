@@ -6,7 +6,8 @@ import { taobaoBookmark } from '../taobaoBookmark';
 import type { ImportDraft } from '../wardrobeImport';
 import { useStore } from '../store';
 import { CATEGORIES, type ClothingDraft, type WardrobeCategory, type WardrobeItem } from '../types';
-import { itemPhotosFromFile, standardPhoto } from '../wardrobePhotos';
+import { api } from '../api/client';
+import { previewClothing, type Replica, itemPhotosFromFile, standardPhoto } from '../wardrobePhotos';
 import { blankDraft, similarItems } from '../wardrobePlan';
 import { Icon } from './Icon';
 import { Field, Modal } from './ui';
@@ -51,6 +52,19 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
       </Field>
       <Field label="颜色"><input required disabled={disabled} value={draft.color} onChange={(event) => onChange({ color: event.target.value })} /></Field>
       <Field label="季节"><input value={draft.season} disabled={disabled} onChange={(event) => onChange({ season: event.target.value })} /></Field>
+      <details style={{ gridColumn: '1 / -1' }}>
+        <summary>完整档案 · 购买、尺寸、洗护与感受</summary>
+        <div className="form-grid" style={{ marginTop: 12 }}>
+      <Field label="使用状态"><select disabled={disabled} value={draft.status ?? 'wearing'} onChange={e => onChange({ status: e.target.value as EntryDraft['status'] })}>
+        <option value="wearing">在穿</option><option value="seasonal">换季收纳</option><option value="idle">闲置</option>
+      </select></Field>
+      {([['brand', '品牌'], ['purchaseDate', '购买日期'], ['purchaseChannel', '购买渠道'], ['sourceUrl', '商品链接'], ['sizeInfo', '尺码与衣长 / 裤长'], ['style', '风格'], ['fit', '版型'], ['material', '材质'], ['thickness', '厚薄'], ['careInfo', '洗护'], ['fitFeeling', '试穿感受']] as const).map(([key, label]) =>
+        <Field key={key} label={label}><input disabled={disabled} type={key === 'purchaseDate' ? 'date' : key === 'sourceUrl' ? 'url' : 'text'}
+          maxLength={key === 'sourceUrl' ? 4096 : 80} value={draft[key] ?? ''} onChange={e => onChange({ [key]: e.target.value })} /></Field>)}
+      {([['tempMin','最低温 °C'],['tempMax','最高温 °C'],['comfort','舒适度 1–5'],['liking','喜爱度 1–5']] as const).map(([key,label]) =>
+        <Field key={key} label={label}><input type="number" disabled={disabled} min={key.startsWith('temp') ? -80 : 1} max={key.startsWith('temp') ? 80 : 5}
+          value={draft[key] ?? ''} onChange={e => onChange({ [key]: e.target.value === '' ? null : Number(e.target.value) })} /></Field>)}
+      </div></details>
       <Field label="收纳位置"><input maxLength={160} placeholder="例如 主卧衣柜第二层" value={draft.storageLocation ?? ''} disabled={disabled} onChange={event => onChange({ storageLocation: event.target.value })} /></Field>
       <Field label="场合 / 风格"><input value={draft.occasion} disabled={disabled} onChange={(event) => onChange({ occasion: event.target.value })} /></Field>
       <Field label="购入价格（元，选填）" wide>
@@ -461,4 +475,69 @@ export function OrderModal({ products, onClose, onDrafts }: {
       </form>
     </Modal>
   );
+}
+
+export function Inspiration({ onDrafts, onLook }: {
+  onDrafts: (rows: ImportDraft[], note: string) => void;
+  onLook: (look: Replica) => void;
+}) {
+  const [mode, setMode] = useState<'replica' | 'split'>();
+  const [text, setText] = useState('');
+  const [look, setLook] = useState<Replica>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  function close() {
+    setMode(undefined);
+    setText('');
+    setLook(undefined);
+    setError('');
+  }
+  async function read(file?: File) {
+    if (!mode || busy) return;
+    setBusy(true);
+    setLook(undefined);
+    setError('');
+    try {
+      if (file) {
+        const result = await previewClothing(mode, file);
+        if ('drafts' in result) {
+          onDrafts(result.drafts, 'manual' in result ? '识图不可用，已保留照片，请手动填写或添加多件。' : '逐件核对，可删除误识别项或更换单品照片。');
+          close();
+        } else setLook(result);
+      } else {
+        const result = await api<{ drafts: ImportDraft[]; note: string }>('/api/wardrobe/product',
+          { method: 'POST', body: JSON.stringify({ text }) }, 34000);
+        onDrafts(result.drafts, result.note);
+        close();
+      }
+    } catch {
+      setError(file ? '识图失败，请检查视觉模型配置或更换清晰照片。' : '读取失败，请重试或手动添加。');
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button className="btn-ghost" onClick={() => setMode('replica')}>参考图复刻</button>
+    <button className="btn-ghost" onClick={() => setMode('split')}>商品导入 · 单图多件</button>
+    {mode && <Modal title={mode === 'replica' ? '参考图复刻' : '商品导入 · 单图多件'} onClose={() => { if (!busy) close(); }}>
+      <div className="stack">
+        {mode === 'split' ? <>
+          <Field label="淘宝、天猫、京东、抖音、小红书"><textarea placeholder="粘贴分享文案或商品链接" maxLength={4096} value={text} onChange={e => setText(e.target.value)} /></Field>
+          <button className="btn" disabled={!text.trim() || busy} onClick={() => void read()}>生成核对草稿</button>
+        </> : <p>只匹配已有衣物，参考图不会入库。</p>}
+        <Field label={mode === 'split' ? '或上传商品截图、合照，逐件识别' : '上传穿搭参考图'}>
+          <input type="file" accept="image/*" disabled={busy} onChange={e => {
+            const file = e.target.files?.[0];
+            if (file) void read(file);
+            e.target.value = '';
+          }} />
+        </Field>
+        {busy && <p role="status">正在识别…</p>}
+        {error && <p role="alert">{error}</p>}
+        {look && <>
+          {look.differences.map((line,i) => <p key={i}>{line}</p>)}
+          <p className="muted">{look.fit}</p>
+          <button className="btn" disabled={!look.itemIds.length} onClick={() => { onLook(look); close(); }}>进入工作台微调</button>
+        </>}
+      </div>
+    </Modal>}
+  </>;
 }

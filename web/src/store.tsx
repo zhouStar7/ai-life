@@ -205,6 +205,7 @@ interface StoreValue {
   bindScene: (name: SceneName, target: string) => Promise<boolean>;
   handleAlert: (id: string) => Promise<boolean>;
   dismissHomeAlerts: () => Promise<boolean>;
+  saveTripLooks: (id: string, token: string) => Promise<boolean>;
   selectTrip: (id: string) => Promise<boolean>;
   togglePack: (tripId: string, packId: string) => Promise<boolean>;
   addTrip: (input: Pick<Trip, 'title' | 'status' | 'transport' | 'dateLabel' | 'startDate' | 'endDate'>) => Promise<boolean>;
@@ -1544,6 +1545,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('已记下，稍后处理');
       }, () => toast('已记下，稍后处理'));
     },
+    saveTripLooks: (id, token) => commit(`/api/trips/${id}/outfits`, { method: 'POST', body: JSON.stringify({ token }) }),
     selectTrip: async (id) => {
       return commit(`/api/trips/${id}/select`, { method: 'POST' }, () => {
         setActiveTripId(id);

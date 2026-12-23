@@ -672,6 +672,12 @@ test('wear matching sends one photo, ranks only current active items and writes 
     assert.equal(body.length, 2);
     assert.deepEqual(body[0].candidates.map((row: { id: string }) => row.id), ['match-2', 'match-3', 'match-4']);
     assert.deepEqual(body[1].candidates, []);
+    const init = { method: 'POST', body: JSON.stringify({ image }) };
+    const split = await json('/api/wardrobe/split', init);
+    assert.equal(split.body.drafts.length, 2);
+    const copied = await json('/api/wardrobe/replica', init);
+    assert.equal(copied.body.itemIds[0], 'match-2');
+    assert.ok(!copied.body.itemIds.includes('match-0') && !copied.body.itemIds.includes('match-1'));
     assert.equal(await db.wardrobeItem.count(), before);
     assert.equal(await db.wearLog.count(), logs);
   } finally {
@@ -713,4 +719,168 @@ test('profile toggles, manual plan priority and preference correction are member
   await remove('all');
   assert.equal((await json(path)).body.signals.length,0);
   assert.equal(await db.styleSignal.count({where:{id:'peer-m7'}}),1);
+});
+
+test('M8 product previews never fetch untrusted hosts, preserve five sources and fall back to editable text', async () => {
+  const { productImport } = await import('./adapters/productImport.js');
+  for (const [domain, channel] of [['tb.cn','淘宝'],['tmall.com','天猫'],['jd.com','京东'],['douyin.com','抖音'],['xhslink.com','小红书']]) {
+    const result = await productImport('白色衬衫 https://' + domain + '/item', {
+      lookupFn: async () => ['127.0.0.1'], fetchFn: async () => { throw Error('blocked'); },
+    });
+    assert.equal(result.drafts[0].purchaseChannel, channel);
+    assert.equal(result.drafts[0].category, '上衣');
+    assert.equal(result.drafts[0].color, '白色');
+  }
+  assert.equal((await productImport('https://jd.com.invalid/a')).drafts[0].sourceUrl, '');
+});
+
+test('M8 replica uses each owned item once and reports missing pieces', async () => {
+  const { replica } = await import('./adapters/outfitReplica.js');
+  const piece = { category: '上衣' as const, name: '衬衫', color: '黑色', fit: '修身', material: '棉', style: '通勤', detail: '', occasion: '通勤', season: '四季' };
+  const look = replica([piece,piece], [{ ...piece, id: 'owned', color: '白色' }], { lifestyle: '通勤' });
+  assert.deepEqual(look.itemIds, ['owned']);
+  assert.match(look.differences.join(''), /白色.*缺件/);
+  assert.match(look.fit, /相符/);
+});
+
+test('M8 archive edits validate fields and travel revisions leave calendar and wear logs independent', async t => {
+  const write = (url: string, data: unknown, method = 'POST') => json(url, { method, body: JSON.stringify(data) });
+  const item = await db.wardrobeItem.findFirstOrThrow({ where: { status: 'wearing' } });
+  const fields = { brand: '棉', tempMin: 0, tempMax: 35, comfort: 5, careInfo: '手洗', sizeInfo: 'S' };
+  assert.equal((await write('/api/items/' + item.id, fields, 'PATCH')).status, 200);
+  assert.equal((await db.wardrobeItem.findUniqueOrThrow({where:{id:item.id}})).tempMin, 0);
+  assert.equal((await write('/api/items/' + item.id, { liking: 7 }, 'PATCH')).status, 400);
+  const patch = (data: object) => write('/api/items/' + item.id, data, 'PATCH');
+  assert.equal((await patch({ tempMin: 36 })).status, 400);
+  assert.equal((await patch({ tempMax: -1 })).status, 400);
+  assert.equal((await patch({ tempMax: 0 })).status, 200);
+  assert.equal((await patch({ tempMin: 1 })).status, 400);
+  assert.equal((await patch({ tempMax: null })).status, 200);
+  assert.equal((await patch({ tempMin: 10 })).status, 200);
+  assert.equal((await patch({ tempMin: null, tempMax: 0 })).status, 200);
+  const updated = await db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } });
+  assert.deepEqual([updated.tempMin,updated.tempMax], [null,0]);
+  const trip = await db.trip.findFirstOrThrow();
+  const logs = await db.wearLog.findMany();
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    if (String(url).startsWith(base)) return original(url, init);
+    const target = new URL(url);
+    if (target.searchParams.get('name') === '上海') return Response.json({ results: [{ latitude: 31, longitude: 121 }] });
+    if (target.searchParams.get('latitude') === '31') return Response.json({
+      current: { temperature_2m: 18, weather_code: 0 },
+      daily: { time: ['2030-01-01','2030-01-02','2030-01-03'], temperature_2m_min: [11,12,13],
+        temperature_2m_max: [20,21,22], weather_code: [0,0,0] },
+    });
+    return Response.json({ results: [] });
+  });
+  const apply = async (city: string, startDate: string, endDate: string) => {
+    const preview = await write('/api/trips/outfit-preview', { tripId: trip.id, city, startDate, endDate });
+    assert.equal(preview.status, 200);
+    if (city === '上海') {
+      assert.equal(preview.body.days.length, 3);
+      for (const [i, day] of preview.body.days.entries()) {
+        assert.ok(day.weatherSummary.startsWith('上海 · ' + (11 + i) + '–' + (20 + i) + '°C'));
+      }
+      assert.equal(preview.body.days[0].title, '保留');
+      assert.deepEqual(preview.body.days[0].itemIds, [item.id]);
+    } else assert.match(preview.body.days.at(-1).weatherSummary, /待临近更新/);
+    const result = await write('/api/trips/' + trip.id + '/outfits', { token: preview.body.token });
+    assert.equal(result.status, 200);
+    return db.outfitPlan.findMany({ where: { tripId: trip.id, source: 'travel-daily' }, orderBy: { date: 'asc' } });
+  };
+  const first = await apply('杭州','2030-01-01','2030-01-03');
+  assert.equal(first.length, 3);
+  assert.match(first[0].weatherSummary, /^杭州/);
+  assert.equal((await write('/api/wardrobe/plans/' + first[0].id, { title: '保留' }, 'PATCH')).status, 200);
+  const previewInput = { tripId: trip.id, city: '上海', startDate: '2030-01-01', endDate: '2030-01-03' };
+  const stale = await write('/api/trips/outfit-preview', previewInput);
+  assert.equal((await write('/api/wardrobe/plans/' + first[0].id, {
+    source: 'manual', tripId: null, itemIds: [item.id], title: '保留',
+  }, 'PATCH')).status, 200);
+  assert.equal((await write('/api/trips/' + trip.id + '/outfits', { token: stale.body.token })).status, 409);
+  const fresh = await write('/api/trips/outfit-preview', previewInput);
+  assert.equal(fresh.body.days.length, 3);
+  assert.equal(fresh.body.days[0].source, 'travel-edited');
+  assert.deepEqual(fresh.body.days[0].itemIds, [item.id]);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await apply('上海','2030-01-01','2030-01-03')).length, 2);
+    const persisted = await db.outfitPlan.findUniqueOrThrow({ where: { id: first[0].id } });
+    assert.equal(persisted.weatherSummary, fresh.body.days[0].weatherSummary);
+    assert.match(persisted.weatherSummary, /^上海 · 11–20°C/);
+    assert.equal(persisted.source, 'travel-edited');
+    assert.equal(persisted.title, '保留');
+    assert.deepEqual(JSON.parse(persisted.itemIds), [item.id]);
+    assert.deepEqual(await db.wearLog.findMany(), logs);
+    assert.equal((await db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } })).wears, item.wears);
+    assert.equal(await db.outfitPlan.count({ where: { tripId: trip.id, date: { gte: '2030-01-01', lte: '2030-01-03' } } }), 3);
+  }
+  const next = await apply('北京','2030-01-02','2030-01-04');
+  assert.equal(next[0].id, first[1].id);
+  assert.match(next[0].weatherSummary, /北京/);
+  assert.equal((await db.outfitPlan.findUniqueOrThrow({ where: { id: first[0].id } })).title, '保留');
+  assert.deepEqual(await db.wearLog.findMany(), logs);
+  assert.equal((await db.wardrobeItem.findUniqueOrThrow({ where: { id: item.id } })).wears, item.wears);
+});
+
+test('M8 forecast layers, shared shoes and rotation stay consistent across date shifts', async () => {
+  const { travelLooks, tripDays } = await import('./tripPlan.js');
+  const dates = tripDays('2030-12-31', '2031-01-02');
+  const items = ['上衣','上衣','裤装','鞋','外套'].map((category,i) => ({
+    id: String(i), name: category, category, occasion: '通勤', season: '四季',
+  }));
+  const forecast = dates.map((date,i) => ({ date, low: i ? 24 : 10, high: i ? 31 : 16,
+    condition: i ? '晴' : '雨', precipitation: null, windSpeed: null, humidity: null }));
+  const days = travelLooks(dates, '杭州', forecast, items, '出差');
+  assert.ok(days[0].itemIds.includes('4') && !days[1].itemIds.includes('4'));
+  assert.ok(days.every(d => d.itemIds.includes('3') && d.itemIds.includes('2')));
+  assert.notDeepEqual(days[1].itemIds, days[2].itemIds);
+  assert.deepEqual(days.slice(1), travelLooks(dates.slice(1), '杭州', forecast, items, '出差'));
+});
+
+test('M8 validates product hosts and all DNS results before each redirect', async () => {
+  const { productImport } = await import('./adapters/productImport.js');
+  const { safeFetchText, BlockedUrlError } = await import('./adapters/recipeImport.js');
+  let requests = 0;
+  const lookupFn = async () => ['93.184.216.34'];
+  const fetchFn = async () => {
+    requests++;
+    return Response.redirect('https://other.example/item');
+  };
+  for (const url of ['https://jd.com.invalid/', 'https://user@jd.com/', 'https://jd.com:8080/', 'https://127.0.0.1/'])
+    await productImport(url, { lookupFn, fetchFn });
+  assert.equal(requests, 0);
+  await productImport('https://item.jd.com/123', { lookupFn, fetchFn });
+  assert.equal(requests, 1);
+  for (const privateIp of ['::1', '::ffff:7f00:1', '127.0.0.1', '169.254.169.254', '2001:db8::1']) {
+    await assert.rejects(safeFetchText('https://jd.com/', {
+      lookupFn: async () => ['93.184.216.34', privateIp], fetchFn,
+    }), BlockedUrlError);
+  }
+  assert.equal(requests, 1);
+  let resolutions = 0;
+  await assert.rejects(safeFetchText('https://jd.com/', {
+    lookupFn: async () => ++resolutions === 1 ? ['93.184.216.34'] : ['10.0.0.1'],
+    fetchFn: async () => { requests++; return Response.redirect('https://jd.com/next'); },
+  }), BlockedUrlError);
+  assert.equal(requests, 2);
+});
+
+test('M8 HTTPS transport connects to the approved address, retaining Host and TLS server name', async t => {
+  const { default: https } = await import('node:https');
+  const { safeFetchText } = await import('./adapters/recipeImport.js');
+  const seen: unknown[] = [];
+  t.mock.method(https, 'request', (options: import('node:https').RequestOptions) => {
+    seen.push([options.hostname, options.servername, options.headers, options.agent]);
+    throw new Error('stop before network');
+  });
+  let queries = 0;
+  await assert.rejects(safeFetchText('https://item.jd.com/123', {
+    lookupFn: async () => ++queries === 1 ? ['93.184.216.34'] : ['127.0.0.1'],
+  }), /stop before network/);
+  assert.equal(queries, 1);
+  assert.equal(seen.length, 1);
+  assert.deepEqual((seen[0] as unknown[]).slice(0,2), ['93.184.216.34','item.jd.com']);
+  assert.equal(((seen[0] as unknown[])[2] as Record<string,string>).Host, 'item.jd.com');
+  assert.equal((seen[0] as unknown[])[3], false);
 });

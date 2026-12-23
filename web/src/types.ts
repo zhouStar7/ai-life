@@ -55,7 +55,24 @@ export type {
   ShoppingItemStatus,
 } from '../../shared/diet';
 
-export interface WardrobeItem {
+export interface ClothingArchive {
+  brand?: string | null;
+  purchaseDate?: string | null;
+  purchaseChannel?: string | null;
+  sourceUrl?: string | null;
+  sizeInfo?: string | null;
+  style?: string | null;
+  fit?: string | null;
+  material?: string | null;
+  thickness?: string | null;
+  careInfo?: string | null;
+  fitFeeling?: string | null;
+  tempMin?: number | null;
+  tempMax?: number | null;
+  comfort?: number | null;
+  liking?: number | null;
+}
+export interface WardrobeItem extends ClothingArchive {
   storageLocation?: string | null;
   homeRoomId?: string | null;
   homeFurnitureId?: string | null;
@@ -352,6 +369,7 @@ export interface TripNode {
 }
 
 export interface Trip extends TripDates {
+  destination?: string;
   id: string;
   title: string;
   status: TripStatus;
@@ -385,7 +403,7 @@ export interface BillDraft extends BillIdentity {
   note: string;
 }
 
-export type ClothingDraft = Pick<WardrobeItem, 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'standardized' | 'originalCover' | 'price'>;
+export type ClothingDraft = ClothingArchive & Pick<WardrobeItem, 'status' | 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'standardized' | 'originalCover' | 'price'>;
 
 export interface Budgets {
   total: number;

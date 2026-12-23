@@ -68,3 +68,18 @@ export function tripDateLabel({ startDate, endDate }: TripDates) {
   if (!startDate) return endDate || '日期待定';
   return endDate && endDate !== startDate ? `${startDate} – ${endDate}` : startDate;
 }
+
+// A calendar edit takes precedence over a generated daily suggestion.
+export function tripLooksByDate<T extends { date: string; source?: string; id: string }>(
+  rows: T[], start: string, end: string,
+) {
+  const priority = (row: T) => row.source === 'travel-edited' ? 2 : row.source === 'travel-daily' ? 0 : 1;
+  const selected = new Map<string,T>();
+  for (const row of rows) {
+    if (row.date < start || row.date > end) continue;
+    const prior = selected.get(row.date);
+    if (!prior || priority(row) > priority(prior) || (priority(row) === priority(prior) && row.id < prior.id))
+      selected.set(row.date, row);
+  }
+  return [...selected.values()].sort((a,b) => a.date.localeCompare(b.date));
+}

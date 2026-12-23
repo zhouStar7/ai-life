@@ -5,9 +5,9 @@ import { CATEGORIES, clothingFromModel } from './vision.js';
 
 const prompt = `逐件提取实穿照中可见衣物，只返回 JSON 数组。每件格式 {"name":"衬衫","category":"上衣","color":"白色","style":"通勤","fit":"宽松","material":"棉","detail":"尖领","season":"四季"}。category 限于${CATEGORIES.join('、')}。不确定的细节留空，无衣物返回 []。`;
 
-export async function extractWear(config: ModelConfig, image: string) {
+export async function extractWear(config: ModelConfig, image: string, context = '') {
   const rows = extractJson(await complete(config, [
-    { role: 'system', content: prompt },
+    { role: 'system', content: context + prompt },
     { role: 'user', content: [{ type: 'image_url', image_url: { url: image } }] },
   ]));
   if (!Array.isArray(rows)) return [];

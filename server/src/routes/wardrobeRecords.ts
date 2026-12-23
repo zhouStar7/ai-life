@@ -56,7 +56,8 @@ export function registerWardrobeRecords(app: Hono, db: PrismaClient) {
       if (original.length && original.some((key:string)=>!ids.includes(key)) && added.length) {
         await learn(tx,'替换',added,date,body.occasion ?? previous?.occasion);
       } else if (!previous) await learn(tx,'采纳',ids,date,body.occasion);
-      if (previous) return (await tx.outfitPlan.update({ where: { id }, data })).id;
+      if (previous) return (await tx.outfitPlan.update({ where: { id }, data: previous.tripId && ['travel-daily', 'travel-edited', 'travel'].includes(previous.source)
+        ? { ...data, source: 'travel-edited', tripId: previous.tripId } : data })).id;
       return (await tx.outfitPlan.create({ data: { id: uid('plan'), ...data } })).id;
     });
     return respond(c, db, result);

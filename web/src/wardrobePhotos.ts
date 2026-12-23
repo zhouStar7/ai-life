@@ -90,3 +90,13 @@ export async function readClothingPhotos(files: File[], recognize: (image: strin
   }
   return { drafts, failed };
 }
+
+export type Replica = { itemIds: string[]; differences: string[]; fit: string };
+export async function previewClothing(mode: 'replica' | 'split', file: File) {
+  const image = await coverFromFile(file);
+  const init = { method: 'POST', body: JSON.stringify({ image }) };
+  if (mode === 'replica') return api<Replica>('/api/wardrobe/replica', init, 34000);
+  const result = await api<{ drafts: ClothingDraft[] }>('/api/wardrobe/split', init, 34000).catch(() => null);
+  if (!result) return { drafts: [{ ...blankDraft(), cover: image }], manual: true };
+  return { drafts: result.drafts.map(draft => ({ ...draft, cover: image })) };
+}
