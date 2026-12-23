@@ -134,8 +134,8 @@ interface StoreValue {
   saveWear: (log: Omit<WearLog, 'id'>, id?: string) => Promise<boolean>;
   removeRecord: (kind: 'plan' | 'wear', id: string) => Promise<boolean>;
   removeItem: (id: string, force?: boolean) => Promise<boolean>;
-  addOutfit: (input: { name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
-  updateOutfit: (id: string, patch: Partial<Pick<Outfit, 'name' | 'itemIds' | 'date' | 'photo' | 'note' | 'favorite'>>) => Promise<boolean>;
+  addOutfit: (input: { layoutJson?: string; name: string; itemIds: string[]; date: string; photo?: string; note?: string; favorite?: boolean; allowDuplicate?: boolean }) => Promise<boolean>;
+  updateOutfit: (id: string, patch: Partial<Pick<Outfit, 'layoutJson' | 'name' | 'itemIds' | 'date' | 'photo' | 'note' | 'favorite'>>) => Promise<boolean>;
   removeOutfit: (id: string) => Promise<boolean>;
   toggleFavorite: (id: string) => Promise<boolean>;
   applyOutfit: (id: string, date?: string) => Promise<boolean>;
@@ -844,6 +844,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       const date = input.date;
       const payload = {
         name: input.name.trim(),
+        layoutJson: input.layoutJson,
         itemIds: input.itemIds,
         date,
         photo: input.photo || '',
@@ -856,6 +857,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
           {
             id: uid('o'),
             name: payload.name || `每日穿搭 ${current.length + 1}`,
+            layoutJson: payload.layoutJson,
             itemIds: payload.itemIds,
             favorite: payload.favorite,
             date: payload.date,

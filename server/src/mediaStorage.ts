@@ -6,7 +6,7 @@ import { MAX_COVER_DATA_LENGTH, MAX_ORIGINAL_BYTES } from '../../shared/wardrobe
 import { mediaDirectory } from './databaseEnvironment.js';
 import { currentMemberId } from './requestContext.js';
 
-const buckets = ['wardrobe-orig', 'wardrobe-std', 'outfit-photo', 'reference'] as const;
+const buckets = ['wardrobe-orig', 'wardrobe-std', 'wardrobe-cutout', 'outfit-photo', 'reference'] as const;
 export type MediaBucket = (typeof buckets)[number];
 const types = { png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg' } as const;
 const reference = /^media:([a-z-]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|webp|jpg))$/;

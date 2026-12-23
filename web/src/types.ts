@@ -64,6 +64,7 @@ export interface WardrobeItem {
   name: string;
   category: WardrobeCategory | '鞋包';
   status?: WardrobeStatus;
+  standardized?: boolean;
   originalCover?: string;
   legacyWears?: number | null;
   season: string;
@@ -76,6 +77,7 @@ export interface WardrobeItem {
 }
 
 export interface Outfit {
+  layoutJson?: string | null;
   id: string;
   name: string;
   itemIds: string[];
@@ -86,6 +88,7 @@ export interface Outfit {
 }
 
 export interface OutfitPlan {
+  layoutJson?: string;
   id: string;
   date: string;
   title: string;
@@ -382,7 +385,7 @@ export interface BillDraft extends BillIdentity {
   note: string;
 }
 
-export type ClothingDraft = Pick<WardrobeItem, 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'originalCover' | 'price'>;
+export type ClothingDraft = Pick<WardrobeItem, 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'standardized' | 'originalCover' | 'price'>;
 
 export interface Budgets {
   total: number;

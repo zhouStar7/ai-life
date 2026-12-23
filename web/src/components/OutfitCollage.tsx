@@ -4,7 +4,7 @@ import { colorHex } from '../format';
 import type { WardrobeItem } from '../types';
 import { Icon } from './Icon';
 
-function CategorySilhouette({ category, color }: { category: string; color: string }) {
+export function CategorySilhouette({ category, color }: { category: string; color: string }) {
   const fill = colorHex(color);
   const paths: Record<string, string> = {
     上衣: 'M8 4 4 7l2.2 4.5L9 10.5V20h6v-9.5l2.8 1L20 7l-4-3c-.8 1.5-2.2 2.2-4 2.2S8.8 5.5 8 4Z',
