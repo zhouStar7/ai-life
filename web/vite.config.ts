@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { createHash } from 'node:crypto'
@@ -27,7 +28,7 @@ function offlineShell(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), offlineShell()],
+  plugins: [tailwindcss(), react(), offlineShell()],
   server: {
     host: '127.0.0.1',
     port: 1117,

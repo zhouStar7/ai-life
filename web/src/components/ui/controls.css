@@ -1,0 +1,53 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(tw) source(none);
+@source "./*.tsx";
+
+@theme inline {
+  --color-page: var(--bg-page);
+  --color-main: var(--text-main);
+  --color-card: var(--bg-card);
+  --color-input: var(--bg-input);
+  --color-subtle: var(--border-subtle);
+  --color-focus: var(--border-focus);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-muted: var(--text-muted);
+  --radius-box: var(--radius-box);
+  --radius-control: var(--control-radius, 10px);
+  --font-main: var(--font-main);
+}
+
+.life-popover {
+  z-index: 100;
+  width: min(310px, 100vw - 20px);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: 10px;
+  font: 14px var(--font-main);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 10px 32px #0002;
+}
+.life-popover, .life-popover * { box-sizing: border-box; }
+.life-popover button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  border-radius: var(--control-radius, 10px);
+  min-height: 36px;
+  width: 100%;
+}
+.life-popover button:hover { background: var(--bg-page); }
+.life-popover button:disabled { opacity: .35; cursor: default; }
+.life-popover .rdp-months { position: relative; }
+.life-popover .rdp-nav { position: absolute; inset: 0 0 auto; display: flex; justify-content: space-between; }
+.life-popover .rdp-nav button { width: 36px; fill: currentColor; }
+.life-popover .rdp-month_caption { text-align: center; font-weight: 600; line-height: 36px; }
+.life-popover table { width: 100%; table-layout: fixed; border-spacing: 0; }
+.life-popover th { color: var(--text-muted); font-weight: 400; height: 32px; }
+.life-popover td { padding: 1px; }
+.life-popover .rdp-today button { box-shadow: inset 0 0 0 1px var(--border-focus); }
+.life-popover .rdp-selected button { background: var(--primary); color: var(--on-primary); }

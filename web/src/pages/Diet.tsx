@@ -1,3 +1,5 @@
+import { Select } from '../components/ui/select';
+import { DatePicker } from '../components/ui/date-picker';
 import { MealCalendar } from '../components/diet/MealCalendar';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -548,12 +550,14 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
         {hint ? <p className="muted">{hint}</p> : null}
         <div className="form-grid">
           <Field label="餐次">
-            <select value={draft.slot} onChange={(event) => setDraft({ ...draft, slot: event.target.value as MealSlot })}>
-              {MEAL_SLOTS.map((slot) => <option key={slot}>{slot}</option>)}
-            </select>
+            <Select label="餐次" value={draft.slot} options={MEAL_SLOTS.map((slot) => ({ value: slot, label: slot }))}
+              onValueChange={(slot) => setDraft({ ...draft, slot: slot as MealSlot })} />
           </Field>
           <Field label="时间"><input required value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })} /></Field>
-          <Field label="日期" wide><input type="date" required value={draft.date || selectedDate} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></Field>
+          <Field label="日期" wide>
+            <DatePicker label="日期" required value={draft.date || selectedDate}
+              onValueChange={(date) => setDraft({ ...draft, date })} />
+          </Field>
           <Field label="吃了什么" wide><input autoFocus required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
           <Field label="份量" wide>
             <select value={portions} onChange={(event) => setPortions(Number(event.target.value))}>
