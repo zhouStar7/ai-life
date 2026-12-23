@@ -6,6 +6,7 @@ import { contextualDb, currentMemberId, requestContext, withFileCleanup } from '
 import { readSnapshot } from './snapshot.js';
 
 const noWrite = new Set([
+  "/api/wishlist/compare",
   '/api/wardrobe/product', '/api/wardrobe/split', '/api/wardrobe/replica', '/api/trips/outfit-preview',
   '/api/agent/arrange', '/api/bills/preview', '/api/model/check', '/api/meals/estimate',
   '/api/meals/recognize-photo', '/api/recipes/import/preview', '/api/trips/parse',

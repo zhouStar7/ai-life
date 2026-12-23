@@ -884,3 +884,60 @@ test('M8 HTTPS transport connects to the approved address, retaining Host and TL
   assert.equal(((seen[0] as unknown[])[2] as Record<string,string>).Host, 'item.jd.com');
   assert.equal((seen[0] as unknown[])[3], false);
 });
+
+test('wishlist isolates photos, previews and purchases, moving one item exactly once', async () => {
+  const app = createApp(db, { auth: true });
+  const owner = 'ailife=' + await openSession(db, 'local');
+  const peer = 'ailife=' + await openSession(db, 'wardrobe-peer');
+  const request = (path: string, body?: unknown, cookie = owner) => app.request(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { cookie, 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() },
+    body: JSON.stringify(body),
+  });
+  const cover = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=';
+  const name = '待购秋衣';
+  const count = await db.wardrobeItem.count();
+  assert.equal((await request('/api/wishlist', { name, category: '上衣', color: '白', cover, price: '123.45', material: '棉' })).status, 200);
+  const wish = await db.wishlistItem.findFirstOrThrow({ where: { name } });
+  assert.equal(await db.wardrobeItem.count(), count);
+  const base = '/api/wishlist/' + wish.id;
+  assert.equal((await request(base + '/photo', undefined, peer)).status, 404);
+  const image = await request(base + '/photo');
+  assert.equal(image.headers.get('cache-control'), 'private, no-store');
+  assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(image.status, 200);
+  assert.equal((await request('/api/wishlist/compare', { ids: [wish.id] }, peer)).status, 404);
+  assert.equal((await request('/api/wishlist/compare', { ids: [wish.id] })).status, 200);
+  assert.equal((await request(base + '/purchase', {}, peer)).status, 404);
+  assert.equal((await request(base + '/purchase', {})).status, 200);
+  assert.equal((await request(base + '/purchase', {})).status, 404);
+  const saved = await db.wardrobeItem.findFirstOrThrow({ where: { name } });
+  assert.equal(saved.priceCents, 12345n);
+  assert.equal(saved.material, '棉');
+  assert.equal(saved.cover, wish.cover);
+  assert.equal(saved.originalCover, wish.originalCover);
+  assert.equal(await db.wardrobeItem.count(), count + 1);
+  assert.equal(await db.wishlistItem.count({ where: { id: wish.id } }), 0);
+});
+
+test('idle review counts distinct in-season confirmed days after acquisition only', async () => {
+  const { idleAudit } = await import('./wardrobeAudit.js');
+  const item = await db.wardrobeItem.findFirstOrThrow();
+  const items = ['a', 'b'].map(id => ({ ...item, id, createdAt: '2026-06-01', season: '夏' }));
+  const logs = Array.from({ length: 10 }, (_, i) => ({
+    id: String(i), memberId: 'local', date: '2026-06-' + String(i + 1).padStart(2, '0'),
+    confirmed: true, itemIds: '["a"]', photo: '', weatherSnapshot: null, occasion: '', note: '',
+  }));
+  const review = (data: typeof logs) => idleAudit(items, data, '夏', '2026-12-01');
+  assert.match(review([...logs.slice(1), logs[1], { ...logs[0], confirmed: false },
+    { ...logs[0], date: '2026-10-01' }])[0].advice, /缺少记录/);
+  const invalid = ['2026-06-31', '2026-07-00', '2026-07-1', '2026-07-01T12:00:00']
+    .map(date => ({ ...logs[0], date }));
+  const sparse = review([...logs.slice(1), ...invalid]);
+  assert.equal(sparse[0].days, 9);
+  assert.match(sparse[0].advice, /缺少记录/);
+  assert.deepEqual(review([...logs, { ...logs[0], date: '2026-06-31', itemIds: '["b"]' }]), review(logs));
+  assert.deepEqual(review(logs).map(row => row.id), ['b']);
+  assert.equal(review(logs)[0].days, 10);
+  assert.deepEqual(idleAudit(items, logs, '冬'), []);
+});

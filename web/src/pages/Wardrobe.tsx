@@ -1,3 +1,5 @@
+import { WishlistTab } from '../components/WishlistTab';
+import { IdleAuditModal } from '../components/IdleAuditModal';
 import { OutfitWorkbench } from '../components/OutfitWorkbench';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -141,6 +143,7 @@ function WardrobeSidebar({
 export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null }) {
   const store = useStore();
   const today = useLocalDate();
+  const [audit, setAudit] = useState(false);
   const tabs = ['穿搭', '单品', '日历', '想买'] as const;
   const [tab, setTab] = useState<typeof tabs[number]>(['#wardrobe-saved','#wear-photo'].includes(location.hash) ? '日历' : '穿搭');
   const [replica, setReplica] = useState<import('../wardrobePhotos').Replica>();
@@ -271,6 +274,8 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
             )}
           </div>
           <div className="row-actions wardrobe-intake">
+            {tab === '单品' && <button className="btn-ghost" onClick={() => setAudit(true)}>闲置整理</button>}
+            {audit && <IdleAuditModal onClose={() => setAudit(false)} />}
             <Inspiration onDrafts={(rows, note) => setBatch({ rows, note })} onLook={look => {
               setReplica(look); setAnchor(null); setTab('穿搭'); setArchived(false);
             }} />
@@ -286,7 +291,7 @@ export function WardrobePage({ searchHost }: { searchHost: HTMLDivElement | null
         {tab === '穿搭' && <OutfitWorkbench replica={replica} anchorItemId={anchor} onChangeAnchor={setAnchor}
           onOpenItem={itemId => setEditor({ itemId })} onGoItems={() => setTab('单品')}
           onGoCalendar={date => { setSelectedOutfitDate(date); setTab('日历'); }} />}
-        {tab === '想买' && <div className="card"><Empty title="暂无想买的单品" desc="想买清单将在后续版本开放。待购衣物不会参与日常推荐。" /></div>}
+        {tab === '想买' && <WishlistTab />}
         {tab === '单品' && <a className="wardrobe-jump" href="#wardrobe-today">查看今日穿搭 <span aria-hidden="true">↓</span></a>}
         <input ref={photoRef} hidden type="file" accept="image/*" multiple onChange={(event) => { void onPhotos(event.target.files); }} />
         <div role="status" className="wardrobe-sr">{reading ? '正在识别衣物照片' : ''}</div>

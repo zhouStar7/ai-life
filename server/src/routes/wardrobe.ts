@@ -24,7 +24,7 @@ import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../share
 import { isWardrobeCategory } from '../../../shared/wardrobe.js';
 
 const archiveKeys = ['brand', 'purchaseDate', 'purchaseChannel', 'sourceUrl', 'sizeInfo', 'style', 'fit', 'material', 'thickness', 'careInfo', 'fitFeeling', 'tempMin', 'tempMax', 'comfort', 'liking'] as const;
-function archiveFields(body: Partial<ItemBody>) {
+export function archiveFields(body: Partial<ItemBody>) {
   return Object.fromEntries(archiveKeys.filter(key => body[key] !== undefined).map(key => [key, body[key] || body[key] === 0 ? body[key] : null]));
 }
 type ItemBody = { status?: 'wearing' | 'seasonal' | 'idle'; brand?: string | null; purchaseDate?: string | null; purchaseChannel?: string | null; sourceUrl?: string | null; sizeInfo?: string | null; style?: string | null; fit?: string | null; material?: string | null; thickness?: string | null; careInfo?: string | null; fitFeeling?: string | null; tempMin?: number | null; tempMax?: number | null; comfort?: number | null; liking?: number | null;  standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
@@ -51,14 +51,14 @@ function validItemFields(body: Partial<ItemBody>) {
     && (body.price == null || yuanToCents(body.price) !== null);
 }
 
-function validItem(body: Partial<ItemBody> | null): body is ItemBody {
+export function validItem(body: Partial<ItemBody> | null): body is ItemBody {
   return Boolean(body && body.name && body.category && body.color && validItemFields(body)
     && [body.fit, body.material, body.style].every(v => v == null || (typeof v === 'string' && v.length <= 80))
     && (body.cover === undefined || body.cover === '' || mediaImage(body.cover))
     && (body.originalCover === undefined || body.originalCover === '' || (body.cover && mediaImage(body.originalCover, true))));
 }
 
-async function storeCovers(cover: string, original?: string, standardized?: boolean) {
+export async function storeCovers(cover: string, original?: string, standardized?: boolean) {
   if (!cover) return { cover: '', originalCover: '' };
   const originalCover = await storePhoto(original || cover, 'wardrobe-orig');
   return {

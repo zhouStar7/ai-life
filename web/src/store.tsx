@@ -124,6 +124,8 @@ interface StoreValue {
   notices: NoticePrefs;
   adoptedTips: string[];
   toasts: Toast[];
+  saveWish: (draft: ClothingDraft) => Promise<boolean>;
+  finishWish: (id: string, buy: boolean) => Promise<boolean>;
   addItem: (input: Omit<WardrobeItem, 'id' | 'wears' | 'createdAt'>) => Promise<boolean>;
   createWearItem: (input: ClothingDraft) => Promise<string | undefined>;
   addItems: (inputs: ClothingDraft[]) => Promise<boolean>;
@@ -768,6 +770,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     model,
     home,
     packingTemplates,
+    saveWish: draft => commit('/api/wishlist', { method: 'POST', body: JSON.stringify(draft) }),
+    finishWish: (id, buy) => commit('/api/wishlist/' + encodeURIComponent(id) + (buy ? '/purchase' : ''),
+      { method: buy ? 'POST' : 'DELETE' }, undefined, () => toast(buy ? '已转入我的衣橱' : '已移出想买清单')),
     addItem: async (input) => {
       return commit('/api/items', { method: 'POST', body: JSON.stringify({ ...input, createdAt: localDate() }) }, () => {
         setItems((current) => [{ ...input, id: uid('w'), wears: 0, createdAt: localDate() }, ...current]);

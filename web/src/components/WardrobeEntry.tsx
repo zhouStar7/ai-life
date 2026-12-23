@@ -33,7 +33,8 @@ function itemPayload(draft: EntryDraft): ClothingDraft {
   };
 }
 
-function EntryFields({ draft, onChange, disabled, autoFocus }: {
+function EntryFields({ wishlist, draft, onChange, disabled, autoFocus }: {
+  wishlist?: boolean;
   draft: EntryDraft;
   onChange: (patch: Partial<EntryDraft>) => void;
   disabled: boolean;
@@ -58,7 +59,7 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
       <Field label="使用状态"><select disabled={disabled} value={draft.status ?? 'wearing'} onChange={e => onChange({ status: e.target.value as EntryDraft['status'] })}>
         <option value="wearing">在穿</option><option value="seasonal">换季收纳</option><option value="idle">闲置</option>
       </select></Field>
-      {([['brand', '品牌'], ['purchaseDate', '购买日期'], ['purchaseChannel', '购买渠道'], ['sourceUrl', '商品链接'], ['sizeInfo', '尺码与衣长 / 裤长'], ['style', '风格'], ['fit', '版型'], ['material', '材质'], ['thickness', '厚薄'], ['careInfo', '洗护'], ['fitFeeling', '试穿感受']] as const).map(([key, label]) =>
+      {([['brand', '品牌'], ['purchaseDate', '购买日期'], ['purchaseChannel', '购买渠道'], ['sourceUrl', '商品链接'], ['sizeInfo', '尺码与衣长 / 裤长'], ['style', '风格'], ['fit', '版型'], ['material', '材质'], ['thickness', '厚薄'], ['careInfo', '洗护'], ['fitFeeling', '试穿感受']] as const).filter(([key]) => !wishlist || key !== 'sourceUrl').map(([key, label]) =>
         <Field key={key} label={label}><input disabled={disabled} type={key === 'purchaseDate' ? 'date' : key === 'sourceUrl' ? 'url' : 'text'}
           maxLength={key === 'sourceUrl' ? 4096 : 80} value={draft[key] ?? ''} onChange={e => onChange({ [key]: e.target.value })} /></Field>)}
       {([['tempMin','最低温 °C'],['tempMax','最高温 °C'],['comfort','舒适度 1–5'],['liking','喜爱度 1–5']] as const).map(([key,label]) =>
@@ -75,7 +76,8 @@ function EntryFields({ draft, onChange, disabled, autoFocus }: {
   );
 }
 
-export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
+export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnchor }: {
+  wishlist?: boolean;
   initial: WardrobeItem | ClothingDraft | 'new';
   onClose: () => void;
   onAdded?: () => void;
@@ -110,11 +112,11 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
       setFailedCover(undefined);
     } finally { setReading(false); }
   }
-  const similar = view === 'edit' ? similarItems(store.items, draft, editing?.id) : [];
+  const similar = !wishlist && view === 'edit' ? similarItems(store.items, draft, editing?.id) : [];
   const archived = editing?.status === 'archived';
   const inUse = editing && [...store.outfits, ...store.outfitPlans, ...store.wearLogs].some(row => row.itemIds.includes(editing.id));
   const removeLabel = archived ? '彻底删除' : '归档单品';
-  const title = editing
+  const title = wishlist ? '添加想买单品' : editing
     ? { detail: '单品详情', edit: '编辑单品', remove: removeLabel }[view]
     : fromPhoto ? '确认入库' : '添加单品';
 
@@ -123,6 +125,20 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
     if (visitedDetail.current) editButton.current?.focus();
     visitedDetail.current = true;
   }, [view]);
+
+  async function importWish() {
+    if (!draft.sourceUrl || busy) return;
+    setReading(true);
+    try {
+      const { drafts, note } = await api<{ drafts: ClothingDraft[]; note: string }>('/api/wardrobe/product',
+        { method: 'POST', body: JSON.stringify({ text: draft.sourceUrl }) });
+      const product = drafts[0];
+      if (product?.name) patch({ name: product.name, category: product.category, color: product.color || draft.color,
+        price: product.price == null ? draft.price : String(product.price), purchaseChannel: product.purchaseChannel });
+      setPhotoError(note);
+    } catch { setPhotoError('链接读取失败，可手填商品信息。'); }
+    finally { setReading(false); }
+  }
 
   function patch(next: Partial<EntryDraft>) {
     setDraft((current) => ({ ...current, ...next }));
@@ -157,7 +173,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
         setOriginal(false);
         setView('detail');
       }
-    } else if (await store.addItem(payload)) {
+    } else if (await (wishlist ? store.saveWish(payload) : store.addItem(payload))) {
       onAdded?.();
       onClose();
     }
@@ -228,7 +244,7 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
         )}
         {view === 'edit' && (
           <>
-            {fromPhoto && <p className="muted">{initial.name ? '核对识别结果后入库。' : '照片已保留，请手动填写名称和颜色。'}</p>}
+            {fromPhoto && !wishlist && <p className="muted">{initial.name ? '核对识别结果后入库。' : '照片已保留，请手动填写名称和颜色。'}</p>}
             <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
               <div className="entry-cover-picker">
                 <input ref={photo} hidden type="file" accept="image/*" onChange={(event) => { void selectPhoto(event.target.files?.[0]); }} />
@@ -242,11 +258,16 @@ export function ItemModal({ initial, onClose, onAdded, onRemove, onAnchor }: {
                   {photoError && <p role="alert" className="entry-error">{photoError}</p>}
                 </div>
               </div>
-              <EntryFields draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
+              {wishlist && <div className="row-actions">
+                <input aria-label="想买商品链接" type="url" maxLength={4096} placeholder="粘贴商品链接（选填）" value={draft.sourceUrl ?? ''}
+                  disabled={busy} onChange={e => patch({ sourceUrl: e.target.value })} />
+                <button className="btn-ghost" type="button" disabled={busy || !draft.sourceUrl} onClick={importWish}>读取商品</button>
+              </div>}
+              <EntryFields wishlist={wishlist} draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
               {similar.length > 0 && <p className="note" style={{ marginTop: 12 }}>衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p>}
               <div className="modal-actions">
                 <button type="button" className="btn-ghost" onClick={cancel} disabled={busy}>取消</button>
-                <button type="submit" className="btn" disabled={busy || !validPrice(draft.price)}>{store.saving ? '保存中…' : fromPhoto ? '确认入库' : '保存'}</button>
+                <button type="submit" className="btn" disabled={busy || !validPrice(draft.price)}>{store.saving ? '保存中…' : wishlist ? '加入想买清单' : fromPhoto ? '确认入库' : '保存'}</button>
               </div>
             </form>
           </>
