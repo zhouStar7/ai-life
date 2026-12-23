@@ -1,3 +1,6 @@
+import http from 'node:http';
+import https from 'node:https';
+import { Readable } from 'node:stream';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { complete, type ModelConfig } from './model.js';
@@ -54,6 +57,7 @@ export class BlockedUrlError extends Error {
 
 export interface RecipeImportDeps {
   fetchFn?: typeof fetch;
+  allowHost?: (host: string) => boolean;
   lookupFn?: (hostname: string) => Promise<string[]>;
 }
 
@@ -103,14 +107,18 @@ export function isPrivateIp(ip: string): boolean {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 192 && (b === 0 || b === 88 && parts[2] === 99)) return true;
+    if (a === 198 && (b === 18 || b === 19 || b === 51 && parts[2] === 100)) return true;
+    if (a === 203 && b === 0 && parts[2] === 113) return true;
     if (a >= 224) return true;
     return false;
   }
   if (version === 6) {
-    if (normalized === '::1' || normalized === '::') return true;
-    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
-    if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) return true;
-    return false;
+    if (normalized.includes('%')) return true;
+    const [prefix, subnet] = new URL('http://[' + normalized + ']').hostname.slice(1,-1).split(':');
+    const group = parseInt(subnet || '0', 16);
+    return !/^[23]/.test(prefix) || prefix.length !== 4 || prefix === '2002' ||
+      (prefix === '2001' && (group < 512 || group === 0xdb8)) || /^3ff[0-f]$/.test(prefix);
   }
   return true;
 }
@@ -121,6 +129,10 @@ async function defaultLookup(hostname: string): Promise<string[]> {
 }
 
 export async function assertSafePublicUrl(rawUrl: string, lookupFn: (hostname: string) => Promise<string[]> = defaultLookup): Promise<URL> {
+  return (await resolvePublic(rawUrl, { lookupFn })).url;
+}
+
+async function resolvePublic(rawUrl: string, { lookupFn = defaultLookup, allowHost }: RecipeImportDeps) {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -130,13 +142,15 @@ export async function assertSafePublicUrl(rawUrl: string, lookupFn: (hostname: s
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new BlockedUrlError('仅支持 http 或 https 公开链接');
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (parsed.username || parsed.password || parsed.port || (allowHost && !allowHost(host)))
+    throw new BlockedUrlError('不支持此目标地址');
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new BlockedUrlError('出于安全限制，不允许访问本机或内网地址');
   }
   if (net.isIP(host)) {
     if (isPrivateIp(host)) throw new BlockedUrlError('出于安全限制，不允许访问私有或保留 IP 地址');
-    return parsed;
+    return { url: parsed, address: host };
   }
   let addresses: string[];
   try {
@@ -147,7 +161,7 @@ export async function assertSafePublicUrl(rawUrl: string, lookupFn: (hostname: s
   if (addresses.length === 0 || addresses.some((addr) => isPrivateIp(addr))) {
     throw new BlockedUrlError('出于安全限制，目标域名指向内网或保留地址');
   }
-  return parsed;
+  return { url: parsed, address: addresses.find(addr => net.isIPv4(addr)) ?? addresses[0] };
 }
 
 async function readBodyLimited(response: Response, limit: number): Promise<string> {
@@ -169,45 +183,65 @@ async function readBodyLimited(response: Response, limit: number): Promise<strin
   return new TextDecoder('utf-8').decode(Buffer.concat(chunks, size));
 }
 
-async function safeFetchText(
+// Connect directly to the validated IP. Preserve the original host for HTTP and TLS.
+function pinnedGet(url: URL, address: string, headers: Record<string,string>, signal: AbortSignal) {
+  return new Promise<Response>((resolve, reject) => {
+    const secure = url.protocol === 'https:';
+    const transport = secure ? https : http;
+    const request = transport.request({
+      hostname: address, agent: false, path: url.pathname + url.search,
+      ...(secure && !net.isIP(url.hostname.replace(/^\[|\]$/g, ''))
+        ? { servername: url.hostname } : {}),
+      headers: { ...headers, Host: url.host }, signal,
+    }, response => {
+      const status = response.statusCode ?? 502;
+      if (status < 200 || status > 599) {
+        response.destroy();
+        reject(new Error('无效的响应状态'));
+        return;
+      }
+      const empty = [204,205,304].includes(status);
+      if (empty) response.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>, {
+        status, headers: response.headers.location ? { location: response.headers.location } : {},
+      }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+export async function safeFetchText(
   startUrl: string,
   deps: RecipeImportDeps,
   accept = 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
 ): Promise<{ status: number; finalUrl: string; body: string }> {
-  const fetchFn = deps.fetchFn ?? globalThis.fetch;
-  const lookupFn = deps.lookupFn ?? defaultLookup;
-  let current = await assertSafePublicUrl(startUrl, lookupFn);
-
+  let current = startUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const { url, address } = await resolvePublic(current, deps);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const response = await fetchFn(current.href, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': BROWSER_UA,
-          Accept: accept,
-          'Accept-Language': 'zh-CN,zh;q=0.9',
-        },
-      });
+      const headers = { 'User-Agent': BROWSER_UA, Accept: accept, 'Accept-Language': 'zh-CN,zh;q=0.9' };
+      const response = deps.fetchFn
+        ? await deps.fetchFn(url.href, { method: 'GET', redirect: 'manual', signal: controller.signal, headers })
+        : await pinnedGet(url, address, headers, controller.signal);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         void response.body?.cancel().catch(() => {});
         const location = response.headers.get('location');
         if (!location || hop === MAX_REDIRECTS) {
-          return { status: response.status, finalUrl: current.href, body: '' };
+          return { status: response.status, finalUrl: current, body: '' };
         }
-        current = await assertSafePublicUrl(new URL(location, current).href, lookupFn);
+        current = new URL(location, url).href;
         continue;
       }
       const body = await readBodyLimited(response, MAX_BODY_BYTES);
-      return { status: response.status, finalUrl: current.href, body };
+      return { status: response.status, finalUrl: current, body };
     } finally {
       clearTimeout(timer);
     }
   }
-  return { status: 0, finalUrl: current.href, body: '' };
+  return { status: 0, finalUrl: current, body: '' };
 }
 
 function decodeHtml(value: string): string {
@@ -233,7 +267,7 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
-function parseMetaTags(html: string): Record<string, string> {
+export function parseMetaTags(html: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [tag] of html.matchAll(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
     const attrs: Record<string, string> = {};

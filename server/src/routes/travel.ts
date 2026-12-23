@@ -1,6 +1,8 @@
-import { adoptPlan } from '../wardrobeRecords.js';
+import { readWeather, weatherCredentials } from '../adapters/weather.js';
+import { tripDays, travelLooks } from '../tripPlan.js';
+import { closetHasIds, adoptPlan } from '../wardrobeRecords.js';
 import { isMonth } from '../../../shared/spending.js';
-import { inferTripDates, tripDateLabel, tripStatus } from '../../../shared/trips.js';
+import { tripLooksByDate, inferTripDates, tripDateLabel, tripStatus } from '../../../shared/trips.js';
 import type { PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { complete } from '../adapters/model.js';
@@ -9,7 +11,7 @@ import { readJson, uid } from '../ids.js';
 import { readSnapshot } from '../snapshot.js';
 import { localDate } from '../localDate.js';
 import { centsToYuan, yuanToCents } from '../money.js';
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { destinationOf, mealReason, pickTravelOutfit, suggestTripMeal } from '../tripPlan.js';
 import { parseTripDates } from '../tripDates.js';
 import { currentMemberId, LOCAL_MEMBER_ID } from '../requestContext.js';
@@ -34,6 +36,89 @@ async function previewTrip(db: PrismaClient, draft: ItineraryDraft, text: string
 }
 
 export function registerTravel(app: Hono, db: PrismaClient) {
+  const previews = new Map<string, {
+    owner: string; tripId: string; city: string; startDate: string; endDate: string;
+    manualRevision: string; days: ReturnType<typeof travelLooks>; expires: number; revision: string;
+  }>();
+  const revision = (trip: { destination: string; startDate: string | null; endDate: string | null }) =>
+    JSON.stringify([trip.destination, trip.startDate, trip.endDate]);
+
+  app.post('/api/trips/outfit-preview', async c => {
+    const { tripId, city, startDate, endDate } = await c.req.json();
+    const dates = tripDays(startDate, endDate);
+    if (!dates.length || typeof tripId !== 'string' || typeof city !== 'string' || !city.trim() || city.length > 60)
+      return c.json({ error: 'invalid' }, 400);
+    const trip = await db.trip.findUnique({ where: { id: tripId } });
+    if (!trip) return c.json({ error: 'missing' }, 404);
+    const profile = await db.profile.findUniqueOrThrow({ where: { id: 'local' } });
+    const report = await readWeather(undefined, city.trim(), weatherCredentials(profile));
+    const items = await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } });
+    const manual = tripLooksByDate(await db.outfitPlan.findMany({
+      where: { tripId, source: { not: 'travel-daily' } },
+    }), startDate, endDate);
+    const byDate = new Map(manual.map(plan => [plan.date, plan]));
+    const days = travelLooks(dates, city.trim(), report.daily, items, trip.title + trip.timeline).map(day => {
+      const plan = byDate.get(day.date);
+      if (!plan) return day;
+      return { ...day, title: plan.title, itemIds: readJson<string[]>(plan.itemIds, []),
+        source: plan.source };
+    });
+    const token = randomUUID();
+    for (const [key, value] of previews) if (value.expires < Date.now()) previews.delete(key);
+    if (previews.size >= 100) previews.delete(previews.keys().next().value!);
+    previews.set(token, { owner: currentMemberId(), tripId, city: city.trim(), startDate, endDate,
+      manualRevision: JSON.stringify(manual), days, expires: Date.now() + 600000, revision: revision(trip) });
+    return c.json({ token, days });
+  });
+
+  app.post('/api/trips/:id/outfits', async c => {
+    const { token } = await c.req.json();
+    const preview = previews.get(token);
+    const id = c.req.param('id');
+    if (!preview || preview.owner !== currentMemberId() || preview.tripId !== id || preview.expires < Date.now())
+      return c.json({ error: 'refresh' }, 409);
+    const { city, startDate, endDate, days } = preview;
+    const saved = await db.$transaction(async tx => {
+      const trip = await tx.trip.findUnique({ where: { id } });
+      const manual = tripLooksByDate(await tx.outfitPlan.findMany({
+        where: { tripId: id, source: { not: 'travel-daily' } },
+      }), startDate, endDate);
+      if (JSON.stringify(manual) !== preview.manualRevision) return false;
+      const protectedDates = new Set(manual.map(plan => plan.date));
+      const generated = days.filter(day => !protectedDates.has(day.date));
+      const ids = [...new Set(generated.flatMap(day => day.itemIds))];
+      if (!trip || revision(trip) !== preview.revision || (!ids.length && !manual.length) || (ids.length && !await closetHasIds(tx, ids))) return false;
+      const dates = { startDate, endDate };
+      await tx.trip.update({ where: { id }, data: { ...dates, destination: city,
+        dateLabel: tripDateLabel(dates), status: tripStatus(dates, localDate()) } });
+      // Manual choices belong to the user, but the forecast belongs to the current itinerary.
+      const weatherByDate = new Map(days.map(day => [day.date, day.weatherSummary]));
+      for (const plan of manual) {
+        const weatherSummary = weatherByDate.get(plan.date);
+        if (weatherSummary !== undefined && weatherSummary !== plan.weatherSummary) {
+          await tx.outfitPlan.update({ where: { id: plan.id }, data: { weatherSummary } });
+        }
+      }
+      const old = await tx.outfitPlan.findMany({ where: { tripId: id, source: 'travel-daily' } });
+      const keep = new Set<string>();
+      for (const day of generated) {
+        if (!day.itemIds.length) continue;
+        const prior = old.find(row => row.date === day.date);
+        const data = { ...day, itemIds: JSON.stringify(day.itemIds) };
+        if (prior) {
+          keep.add(prior.id);
+          if (prior.itemIds !== data.itemIds || prior.weatherSummary !== data.weatherSummary || prior.title !== data.title)
+            await tx.outfitPlan.update({ where: { id: prior.id }, data });
+        } else await tx.outfitPlan.create({ data: { ...data, id: uid('plan'), tripId: id, source: 'travel-daily', memberId: currentMemberId() } });
+      }
+      const removed = old.filter(row => !keep.has(row.id)).map(row => row.id);
+      if (removed.length) await tx.outfitPlan.deleteMany({ where: { id: { in: removed } } });
+      return true;
+    });
+    if (!saved) return c.json({ error: 'refresh' }, 409);
+    return c.json({ snapshot: await readSnapshot(db) });
+  });
+
   app.post('/api/trips/parse', async (c) => {
     const body = await c.req.json();
     const text = String(body.text ?? '');
@@ -92,7 +177,7 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const session = await db.sessionState.findUniqueOrThrow({ where: { id: 'local' } });
     const items = await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } });
     const timeline = readJson<{ detail: string }[]>(trip.timeline, []);
-    const destination = destinationOf(trip.title, timeline.map((node) => node.detail));
+    const destination = trip.destination || destinationOf(trip.title, timeline.map((node) => node.detail));
     const outfit = pickTravelOutfit(items, destination, session.weatherLabel, session.weatherOn);
     const packing = readJson<{ text: string }[]>(trip.packing, []).map((item) => item.text);
     const confirmation = prepKey(trip.id, trip.startDate || localDate(), outfit.itemIds, packing);
@@ -202,6 +287,7 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const removed = await db.$transaction(async tx => {
       const { count } = await tx.trip.deleteMany({ where: { id } });
       if (!count) return false;
+      await tx.outfitPlan.deleteMany({ where: { tripId: id, source: 'travel-daily' } });
       const state = await tx.memberState.findUniqueOrThrow({ where: { memberId } });
       if (state.activeTripId === id) {
         const remaining = await tx.trip.findFirst();
@@ -315,7 +401,7 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const body = await c.req.json().catch(() => ({}));
     const session = await db.sessionState.findUniqueOrThrow({ where: { id: 'local' } });
     const timeline = readJson<{ detail: string }[]>(trip.timeline, []);
-    const destination = destinationOf(trip.title, timeline.map((node) => node.detail));
+    const destination = trip.destination || destinationOf(trip.title, timeline.map((node) => node.detail));
     const outfit = pickTravelOutfit(await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } }), destination, session.weatherLabel, session.weatherOn);
     const packing = readJson<{ text: string }[]>(trip.packing, []).map((item) => item.text);
     if (body.confirmation !== prepKey(trip.id, trip.startDate || localDate(), outfit.itemIds, packing)) return c.json({ error: '请重新预览准备包' }, 409);

@@ -46,3 +46,8 @@ export async function recognizeClothing(config: ModelConfig, image: string) {
   ]);
   return clothingFromModel(content);
 }
+
+export async function splitClothing(config: ModelConfig, image: string) {
+  const { extractWear } = await import('./wearMatch.js');
+  return extractWear(config, image, '逐件提取照片或商品截图中的不同衣物，忽略界面文字、推荐商品及重复视角。');
+}

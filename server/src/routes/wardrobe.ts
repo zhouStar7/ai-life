@@ -1,3 +1,6 @@
+import { productImport } from '../adapters/productImport.js';
+import { replica } from '../adapters/outfitReplica.js';
+import { splitClothing } from '../adapters/vision.js';
 import { learn, rank, registerStyle, scene } from '../styleLearning.js';
 import { readLayers } from '../../../shared/wardrobeLayout.js';
 import { standardize } from '../adapters/imageStandardize.js';
@@ -20,10 +23,25 @@ import { importTaobao } from '../taobaoImport.js';
 import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, taobaoProducts } from '../../../shared/taobaoImport.js';
 import { isWardrobeCategory } from '../../../shared/wardrobe.js';
 
-type ItemBody = { fit?: string; material?: string; style?: string; standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
+const archiveKeys = ['brand', 'purchaseDate', 'purchaseChannel', 'sourceUrl', 'sizeInfo', 'style', 'fit', 'material', 'thickness', 'careInfo', 'fitFeeling', 'tempMin', 'tempMax', 'comfort', 'liking'] as const;
+function archiveFields(body: Partial<ItemBody>) {
+  return Object.fromEntries(archiveKeys.filter(key => body[key] !== undefined).map(key => [key, body[key] || body[key] === 0 ? body[key] : null]));
+}
+type ItemBody = { status?: 'wearing' | 'seasonal' | 'idle'; brand?: string | null; purchaseDate?: string | null; purchaseChannel?: string | null; sourceUrl?: string | null; sizeInfo?: string | null; style?: string | null; fit?: string | null; material?: string | null; thickness?: string | null; careInfo?: string | null; fitFeeling?: string | null; tempMin?: number | null; tempMax?: number | null; comfort?: number | null; liking?: number | null;  standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
 
 function validItemFields(body: Partial<ItemBody>) {
   return typeof body === 'object' && !Array.isArray(body)
+    && (body.status === undefined || ['wearing', 'seasonal', 'idle'].includes(body.status))
+    && archiveKeys.every(key => {
+      const value = body[key];
+      if (value == null) return true;
+      if (key === 'comfort' || key === 'liking') return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 5;
+      if (key === 'tempMin' || key === 'tempMax') return Number.isInteger(value) && Math.abs(Number(value)) <= 80;
+      return typeof value === 'string' && value.length <= (key === 'sourceUrl' ? 4096 : 80)
+        && (!value || key !== 'purchaseDate' || isLocalDate(value))
+        && (!value || key !== 'sourceUrl' || /^https?:\/\//i.test(value));
+    })
+    && (body.tempMin == null || body.tempMax == null || body.tempMin <= body.tempMax)
     && (body.name === undefined || (typeof body.name === 'string' && Boolean(body.name.trim())))
     && (body.category === undefined || isWardrobeCategory(body.category))
     && (body.color === undefined || (typeof body.color === 'string' && Boolean(body.color.trim())))
@@ -52,7 +70,7 @@ async function storeCovers(cover: string, original?: string, standardized?: bool
 
 async function createItem(db: Prisma.TransactionClient, body: ItemBody, createdAt: string) {
   return db.wardrobeItem.create({ data: {
-    fit: body.fit, material: body.material, style: body.style,
+    ...archiveFields(body), status: body.status,
     id: uid('w'), name: body.name.trim(), category: body.category, color: body.color.trim(),
     season: body.season?.trim() || '四季', occasion: body.occasion?.trim() || '通勤',
     storageLocation: body.storageLocation?.trim(), homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
@@ -128,6 +146,26 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     return c.json(pieces.map(piece => ({ piece, candidates: candidates(piece, items) })));
   });
 
+  app.post('/api/wardrobe/product', async c => {
+    const { text } = await c.req.json();
+    if (typeof text !== 'string' || !text.trim() || text.length > 4096) return c.json({ error: 'invalid' }, 400);
+    return c.json(await productImport(text));
+  });
+
+  for (const mode of ['split', 'replica']) {
+    app.post('/api/wardrobe/' + mode, async c => {
+      const { image } = await c.req.json();
+      if (!photoData(image)) return c.json({ error: 'invalid' }, 400);
+      const profile = await db.profile.findUniqueOrThrow({ where: { id: 'local' } });
+      if (!profile.modelBase) return c.json({ error: 'model_unavailable' }, 503);
+      const drafts = await splitClothing({ baseUrl: profile.modelBase, apiKey: profile.modelKey, model: profile.modelName }, image).catch(() => []);
+      if (!drafts.length) return c.json({ error: 'unreadable' }, 422);
+      if (mode === 'split') return c.json({ drafts });
+      const items = await db.wardrobeItem.findMany({ where: { status: { not: 'archived' } } });
+      return c.json(replica(drafts, items, await db.wardrobeProfile.findUnique({ where: { memberId: currentMemberId() } })));
+    });
+  }
+
   app.post('/api/wardrobe/recognize', async (c) => {
     const body = await c.req.json();
     const image = body?.image;
@@ -175,8 +213,11 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     if (!body || !validItemFields(body)) return c.json({ error: 'invalid' }, 400);
     const id = c.req.param('id');
     const status = await db.$transaction(async (tx) => {
-      const item = await tx.wardrobeItem.findUnique({ where: { id }, select: { cover: true, originalCover: true } });
+      const item = await tx.wardrobeItem.findUnique({ where: { id }, select: { cover: true, originalCover: true, tempMin: true, tempMax: true } });
       if (!item) return 404;
+      const min = body.tempMin === undefined ? item.tempMin : body.tempMin;
+      const max = body.tempMax === undefined ? item.tempMax : body.tempMax;
+      if (min != null && max != null && min > max) return 400;
       const replacing = body.cover !== undefined && body.cover !== coverUrl(id, item.cover);
       const original = body.originalCover;
       const sameOriginal = original === undefined || original === coverUrl(id, item.originalCover, true);
@@ -187,12 +228,13 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
       if (retry && (!item.cover || original === undefined)) return 400;
       const covers = retry
         ? { originalCover: item.originalCover || item.cover, cover: await storePhoto(body.cover!, 'wardrobe-cutout') }
-        : replacing ? await storeCovers(body.cover!, sameOriginal ? undefined : original, body.standardized) : item;
+        : replacing ? await storeCovers(body.cover!, sameOriginal ? undefined : original, body.standardized) : {};
       await tx.wardrobeItem.update({ where: { id }, data: {
         name: body.name?.trim(), category: body.category, season: body.season, color: body.color?.trim(), occasion: body.occasion,
+        ...archiveFields(body),
         storageLocation: body.storageLocation === null ? null : body.storageLocation?.trim(),
         homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
-        ...covers, ...(body.status === 'wearing' ? { status: 'wearing', archivedAt: null } : {}),
+        ...covers, ...(body.status ? { status: body.status, archivedAt: null } : {}),
         priceCents: body.price === undefined ? undefined : yuanToCents(body.price),
       } });
       if (replacing) {

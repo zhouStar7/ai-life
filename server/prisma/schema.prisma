@@ -472,6 +472,7 @@ model Alert {
 }
 
 model Trip {
+  destination String @default("")
   id          String  @id
   memberId    String  @default("local")
   title       String

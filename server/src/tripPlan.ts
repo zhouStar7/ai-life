@@ -79,3 +79,48 @@ function unique(items: Array<WardrobePick | undefined>) {
     return true;
   });
 }
+
+import { localDate, isLocalDate } from './localDate.js';
+import type { Forecast } from '../../shared/weather.js';
+
+export function tripDays(start: string, end: string) {
+  if (!isLocalDate(start) || !isLocalDate(end) || start > end) return [];
+  const cursor = new Date(start + 'T12:00:00');
+  const days: string[] = [];
+  while (days.length < 366) {
+    const date = localDate(cursor);
+    days.push(date);
+    if (date === end) return days;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return [];
+}
+
+export function travelLooks(days: string[], city: string, forecast: Forecast['daily'],
+  items: (WardrobePick & { tempMin?: number | null; tempMax?: number | null })[], context: string) {
+  const formal = /出差|差旅|会议|商务/.test(context);
+  return days.map(date => {
+    // Anchor rotation to the day so shifting the start leaves overlapping dates intact.
+    const index = Math.floor(Date.parse(date + 'T12:00:00Z') / 86400000) + 1000000;
+    const day = forecast.find(d => d.date === date);
+    const rain = day && (/雨/.test(day.condition) || Number(day.precipitation) > 0);
+    const label = day ? day.low + '–' + day.high + '°C ' + day.condition + (rain ? ' · 注意防雨' : '') : '待临近更新';
+    const score = (item: typeof items[number]) =>
+      (rain && /防水|雨衣|雨靴/.test(item.name) ? 6 : 0) +
+      ((formal ? /通勤|正式/ : /休闲|日常|运动/).test(item.occasion) ? 2 : 0) +
+      (day && (day.low <= 12 ? /冬/.test(item.season) : day.high >= 28 && /夏/.test(item.season)) ? 3 : 0);
+    const pool = items.filter(item => !day || ((item.tempMin ?? -100) <= day.high && (item.tempMax ?? 100) >= day.low))
+      .sort((a,b) => score(b) - score(a) || a.id.localeCompare(b.id));
+    const pick = (category: string, rotate = false) => {
+      const matches = pool.filter(i => migrateLegacyCategory(i.category, i.name) === category);
+      const equal = matches.filter(i => score(i) === score(matches[0]));
+      return equal.length ? equal[rotate ? index % equal.length : 0] : undefined;
+    };
+    const top = pick('上衣', true), bottom = pick('裤装') ?? pick('半身裙');
+    const dress = (!top || !bottom) && pick('连衣裙', true);
+    const coat = day && (day.low <= 16 || rain) ? pick('外套') : undefined;
+    const selected = unique([coat, ...(dress ? [dress] : [top,bottom]), pick('鞋')]);
+    return { date, weatherSummary: city + ' · ' + label, title: selected.map(i => i.name).join(' · '),
+      itemIds: selected.map(i => i.id) };
+  });
+}

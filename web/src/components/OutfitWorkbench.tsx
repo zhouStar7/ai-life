@@ -54,12 +54,13 @@ function fresh(ids: string[], layers: Layer[] = []): EditorHistory {
 }
 
 export function OutfitWorkbench({
-  anchorItemId,
+  replica, anchorItemId,
   onChangeAnchor,
   onOpenItem,
   onGoCalendar,
   onGoItems,
 }: {
+  replica?: import('../wardrobePhotos').Replica;
   anchorItemId: string | null;
   onChangeAnchor: (id: string | null) => void;
   onOpenItem: (id: string) => void;
@@ -124,10 +125,17 @@ export function OutfitWorkbench({
   const queryKey = JSON.stringify([store.source, closetSignature, targetDate, weatherLabel,
     anchorItemId, validExcludes, activePrompt, occasion, roundIndex]);
 
+  const applied = useRef<typeof replica>(undefined);
   const loadCandidates = useEffectEvent(async (isActive: () => boolean) => {
     const seq = ++requestSeq.current;
     setResponse(null);
-    const result = await store.fetchOutfitSuggestions({
+    const useLook = replica && applied.current !== replica;
+    const result: OutfitSuggestionsPayload = useLook ? {
+      options: [{ id: 'replica', title: '参考图复刻', styleTag: '复刻', occasion, reason: replica.fit,
+        tradeoff: replica.differences.join('；'), itemIds: replica.itemIds, missingSlots: [], source: 'rules' }],
+      missingSlots: [], source: 'rules', note: '', weatherOn: !!weatherLabel, weatherLabel,
+      prompt: '', anchorItemId: null, excludeItemIds: [],
+    } : await store.fetchOutfitSuggestions({
       index: roundIndex,
       weatherLabel,
       count: 3,
@@ -137,6 +145,7 @@ export function OutfitWorkbench({
       occasion: occasion === '不限' ? '' : occasion,
     });
     if (!isActive() || seq !== requestSeq.current) return;
+    if (useLook) applied.current = replica;
     setResponse({ key: queryKey, seq, data: result });
     setSelectedCandidateIdx(0);
     const firstIds = result.options[0]?.itemIds ?? [];
@@ -157,7 +166,7 @@ export function OutfitWorkbench({
     return () => {
       active = false;
     };
-  }, [store.source, queryKey, weatherPending]);
+  }, [store.source, queryKey, weatherPending, replica]);
 
   const payload = !weatherPending && response?.key === queryKey ? response.data : null;
   const loading = !payload;
