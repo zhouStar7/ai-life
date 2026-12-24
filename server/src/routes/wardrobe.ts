@@ -1,3 +1,4 @@
+import type { HomeLayoutData } from '../../../shared/homeLayout.js';
 import { productImport } from '../adapters/productImport.js';
 import { replica } from '../adapters/outfitReplica.js';
 import { splitClothing } from '../adapters/vision.js';
@@ -27,7 +28,7 @@ const archiveKeys = ['brand', 'purchaseDate', 'purchaseChannel', 'sourceUrl', 's
 export function archiveFields(body: Partial<ItemBody>) {
   return Object.fromEntries(archiveKeys.filter(key => body[key] !== undefined).map(key => [key, body[key] || body[key] === 0 ? body[key] : null]));
 }
-type ItemBody = { status?: 'wearing' | 'seasonal' | 'idle'; brand?: string | null; purchaseDate?: string | null; purchaseChannel?: string | null; sourceUrl?: string | null; sizeInfo?: string | null; style?: string | null; fit?: string | null; material?: string | null; thickness?: string | null; careInfo?: string | null; fitFeeling?: string | null; tempMin?: number | null; tempMax?: number | null; comfort?: number | null; liking?: number | null;  standardized?: boolean; storageLocation?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
+type ItemBody = { status?: 'wearing' | 'seasonal' | 'idle'; brand?: string | null; purchaseDate?: string | null; purchaseChannel?: string | null; sourceUrl?: string | null; sizeInfo?: string | null; style?: string | null; fit?: string | null; material?: string | null; thickness?: string | null; careInfo?: string | null; fitFeeling?: string | null; tempMin?: number | null; tempMax?: number | null; comfort?: number | null; liking?: number | null;  standardized?: boolean; storageLocation?: string | null; homeLayoutId?: string | null; homeRoomId?: string | null; homeFurnitureId?: string | null;  name: string; category: string; color: string; season?: string; occasion?: string; cover?: string; originalCover?: string; price?: unknown };
 
 function validItemFields(body: Partial<ItemBody>) {
   return typeof body === 'object' && !Array.isArray(body)
@@ -46,7 +47,7 @@ function validItemFields(body: Partial<ItemBody>) {
     && (body.category === undefined || isWardrobeCategory(body.category))
     && (body.color === undefined || (typeof body.color === 'string' && Boolean(body.color.trim())))
     && (body.season === undefined || typeof body.season === 'string')
-    && [body.storageLocation, body.homeRoomId, body.homeFurnitureId].every(v => v == null || (typeof v === 'string' && v.length <= 160))
+    && [body.storageLocation, body.homeLayoutId, body.homeRoomId, body.homeFurnitureId].every(v => v == null || (typeof v === 'string' && v.length <= 160))
     && (body.occasion === undefined || typeof body.occasion === 'string')
     && (body.price == null || yuanToCents(body.price) !== null);
 }
@@ -68,12 +69,26 @@ export async function storeCovers(cover: string, original?: string, standardized
   };
 }
 
+async function validBindings(tx: Prisma.TransactionClient, rows: Partial<ItemBody>[]) {
+  const bound = rows.filter(row => row.homeRoomId != null || row.homeFurnitureId != null || row.homeLayoutId != null);
+  if (!bound.length) return true;
+  const active = await tx.homeLayout.findFirst({ where: { active: true } });
+  if (!active) return false;
+  const data: HomeLayoutData = JSON.parse(active.layoutJson);
+  return bound.every(row => {
+    if (row.homeLayoutId !== active.id) return false;
+    if (!data.rooms?.some(room => room.id === row.homeRoomId)
+      || !data.furniture?.some(f => f.kind === 'wardrobe' && f.id === row.homeFurnitureId && f.roomId === row.homeRoomId)) return false;
+    return true;
+  });
+}
+
 async function createItem(db: Prisma.TransactionClient, body: ItemBody, createdAt: string) {
   return db.wardrobeItem.create({ data: {
     ...archiveFields(body), status: body.status,
     id: uid('w'), name: body.name.trim(), category: body.category, color: body.color.trim(),
     season: body.season?.trim() || '四季', occasion: body.occasion?.trim() || '通勤',
-    storageLocation: body.storageLocation?.trim(), homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
+    storageLocation: body.storageLocation?.trim(), homeLayoutId: body.homeLayoutId, homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
     ...await storeCovers(body.cover ?? '', body.originalCover, body.standardized), legacyWears: 0,
     priceCents: yuanToCents(body.price), wears: 0, createdAt,
   } });
@@ -193,7 +208,9 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const body = await c.req.json();
     if (!validItem(body)) return c.json({ error: 'invalid' }, 400);
     const { createdAt } = body as ItemBody & { createdAt?: unknown };
-    const item = await db.$transaction((tx) => createItem(tx, body, isLocalDate(createdAt) ? createdAt : localDate()));
+    const item = await db.$transaction(async (tx) =>
+      await validBindings(tx, [body]) ? createItem(tx, body, isLocalDate(createdAt) ? createdAt : localDate()) : null);
+    if (!item) return c.json({ error: 'invalid_binding' }, 400);
     return c.json({ itemId: item.id, snapshot: await readSnapshot(db) });
   });
 
@@ -202,9 +219,12 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const items: ItemBody[] = Array.isArray(body?.items) ? body.items : [];
     if (items.length === 0 || items.some((item) => !validItem(item))) return c.json({ error: 'invalid' }, 400);
     const createdAt = isLocalDate(body.createdAt) ? body.createdAt : localDate();
-    await db.$transaction(async (tx) => {
+    const saved = await db.$transaction(async (tx) => {
+      if (!await validBindings(tx, items)) return false;
       for (const item of items) await createItem(tx, item, createdAt);
+      return true;
     });
+    if (!saved) return c.json({ error: 'invalid_binding' }, 400);
     return c.json({ snapshot: await readSnapshot(db) });
   });
 
@@ -215,6 +235,12 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
     const status = await db.$transaction(async (tx) => {
       const item = await tx.wardrobeItem.findUnique({ where: { id }, select: { cover: true, originalCover: true, tempMin: true, tempMax: true } });
       if (!item) return 404;
+      const keys = ['homeLayoutId', 'homeRoomId', 'homeFurnitureId'] as const;
+      if (keys.some(key => body[key] !== undefined)) {
+        if (body.homeRoomId === undefined || body.homeFurnitureId === undefined) return 400;
+        if (body.homeRoomId === null && body.homeFurnitureId === null && body.homeLayoutId == null) body.homeLayoutId = null;
+        if (!await validBindings(tx, [body])) return 400;
+      }
       const min = body.tempMin === undefined ? item.tempMin : body.tempMin;
       const max = body.tempMax === undefined ? item.tempMax : body.tempMax;
       if (min != null && max != null && min > max) return 400;
@@ -233,7 +259,7 @@ export function registerWardrobe(app: Hono, db: PrismaClient) {
         name: body.name?.trim(), category: body.category, season: body.season, color: body.color?.trim(), occasion: body.occasion,
         ...archiveFields(body),
         storageLocation: body.storageLocation === null ? null : body.storageLocation?.trim(),
-        homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
+        homeLayoutId: body.homeLayoutId, homeRoomId: body.homeRoomId, homeFurnitureId: body.homeFurnitureId,
         ...covers, ...(body.status ? { status: body.status, archivedAt: null } : {}),
         priceCents: body.price === undefined ? undefined : yuanToCents(body.price),
       } });

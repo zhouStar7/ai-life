@@ -1,3 +1,4 @@
+import { wardrobePatch } from '../../web/src/wardrobePatch.js';
 import { monthCounts } from '../../shared/calendar.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -629,10 +630,101 @@ test('calendar scopes days, notes, historical weather and storage', async () => 
   const peer = await app.request('/api/calendar?date=' + date, { headers: { cookie } });
   assert.deepEqual((await peer.json()).days[0], { date, entry: null, trips: [], outfitPlans: [], wearLogs: [], meals: [], mealPlans: [] });
   assert.equal((await write('/api/wardrobe/wear-logs/' + log.body.id, {}, 'DELETE')).status, 200);
-  await write('/api/items/w1', { homeRoomId: 'room', homeFurnitureId: 'cabinet' }, 'PATCH');
+  const binding = { homeLayoutId: 'home', homeRoomId: 'room', homeFurnitureId: 'cabinet' };
+  const layoutJson = JSON.stringify({ rooms: [{ id: 'room' }], furniture: [
+    { kind: 'wardrobe', id: 'cabinet', roomId: 'room' }, { kind: 'bed', id: 'bed', roomId: 'room' },
+  ] });
+  await db.homeLayout.create({ data: { id: 'home', name: '家', active: true, layoutJson } });
+  for (const bad of [{ homeRoomId: 'other' }, { homeFurnitureId: 'bed' }, { homeLayoutId: 'inactive' }]) {
+    assert.equal((await write('/api/items/w1', { ...binding, ...bad }, 'PATCH')).status, 400);
+  }
+  const draft = { ...binding, name: '测试衬衣', category: '上衣', color: '白色' };
+  const invalid = { ...draft, homeFurnitureId: 'bed' };
+  assert.equal((await write('/api/items', invalid, 'POST')).status, 400);
+  assert.equal((await write('/api/items/batch', { items: [draft, invalid] }, 'POST')).status, 400);
+  assert.equal(await db.wardrobeItem.count({ where: { name: draft.name } }), 0);
+  assert.equal((await write('/api/items/w1', binding, 'PATCH')).status, 200);
+  const other = await app.request('/api/snapshot', { headers: { cookie } });
+  assert.equal(other.status, 200);
+  assert.ok((await other.json()).items.every((row: { homeFurnitureId: string }) => row.homeFurnitureId !== 'cabinet'));
   const result = await write('/api/items/w1', { storageLocation: '  玄关  ' }, 'PATCH');
   const item = result.body.snapshot.items.find((row: { id: string }) => row.id === 'w1');
   assert.deepEqual([item.storageLocation, item.homeRoomId, item.homeFurnitureId], ['玄关', 'room', 'cabinet']);
+  assert.equal(item.homeLayoutId, 'home');
+  // The second scheme deliberately reuses both IDs. A stale client must not silently rebind.
+  await db.homeLayout.update({ where: { id: 'home' }, data: { active: false } });
+  await db.homeLayout.create({ data: { id: 'second', name: '新家', active: true, layoutJson } });
+  const previous = await db.wardrobeItem.findUniqueOrThrow({ where: { id: 'w1' } });
+  const current = { ...draft, homeLayoutId: 'second' };
+  for (const homeLayoutId of [undefined, null, '', 42, 'unknown', 'home']) {
+    const stale = { ...draft, homeLayoutId };
+    assert.equal((await write('/api/items', stale, 'POST')).status, 400);
+    assert.equal((await write('/api/items/batch', { items: [current, stale] }, 'POST')).status, 400);
+    assert.equal((await write('/api/items/w1', stale, 'PATCH')).status, 400);
+    assert.deepEqual(await db.wardrobeItem.findUnique({ where: { id: 'w1' } }), previous);
+    assert.equal(await db.wardrobeItem.count({ where: { name: draft.name } }), 0);
+  }
+  const rebound = await write('/api/items/w1', { ...binding, homeLayoutId: 'second' }, 'PATCH');
+  assert.equal(rebound.status, 200);
+  assert.equal((await db.wardrobeItem.findUniqueOrThrow({ where: { id: 'w1' } })).homeLayoutId, 'second');
+  const cleared = await write('/api/items/w1', { homeRoomId: null, homeFurnitureId: null }, 'PATCH');
+  assert.equal(cleared.body.snapshot.items.find((row: { id: string }) => row.id === 'w1').homeLayoutId, null);
+});
+
+test('frontend rename and photo retry preserve stale cabinet bindings without resubmitting them', async () => {
+  const cover = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4hQAAAAASUVORK5CYII=';
+  const room = { homeRoomId: 'same-room', homeFurnitureId: 'same-cabinet' };
+  const layout = { rooms: [{ id: room.homeRoomId }], furniture: [
+    { id: room.homeFurnitureId, roomId: room.homeRoomId, kind: 'wardrobe' },
+  ] };
+  await db.homeLayout.updateMany({ data: { active: false } });
+  for (const id of ['old', 'live']) {
+    await db.homeLayout.create({ data: { id, name: id, active: id === 'live', layoutJson: JSON.stringify(layout) } });
+  }
+  for (const [scenario, homeLayoutId] of [['switched', 'old'], ['deleted', 'live'], ['legacy', null]] as const) {
+    const location = { ...room, homeLayoutId };
+    await db.homeLayout.update({ where: { id: 'live' }, data: {
+      layoutJson: JSON.stringify(scenario === 'deleted' ? { ...layout, furniture: [] } : layout),
+    } });
+    const created = await json('/api/items', { method: 'POST', body: JSON.stringify({
+      name: '原名', category: '上衣', color: '白色', cover,
+    }) });
+    assert.equal(created.status, 200);
+    const id = created.body.itemId;
+    const path = '/api/items/' + id;
+    await db.wardrobeItem.update({ where: { id }, data: location });
+    const find = (snapshot: typeof created.body.snapshot) => snapshot.items.find((row: { id: string }) => row.id === id);
+    const editing = find((await json('/api/snapshot')).body);
+    const rename = wardrobePatch(editing, { ...editing, name: scenario });
+    const renamed = await json(path, rename);
+    assert.equal(renamed.status, 200);
+    const saved = find(renamed.body.snapshot);
+    assert.equal(saved.name, scenario);
+    const retry = wardrobePatch(saved, { ...saved, cover, standardized: true, originalCover: saved.originalCover ?? '' });
+    const retried = await json(path, retry);
+    assert.equal(retried.status, 200);
+    assert.equal(find(retried.body.snapshot).standardized, true);
+    for (const request of [rename, retry]) {
+      const payload = JSON.parse(request.body);
+      for (const key of Object.keys(location)) assert.ok(!(key in payload));
+    }
+    const explicit = await json(path, { method: 'PATCH', body: JSON.stringify({ ...location, name: '拒绝' }) });
+    assert.equal(explicit.status, 400);
+    const stored = await db.wardrobeItem.findUniqueOrThrow({ where: { id } });
+    assert.equal(stored.name, scenario);
+    assert.equal(stored.homeLayoutId, homeLayoutId);
+    assert.equal(stored.homeRoomId, room.homeRoomId);
+    assert.equal(stored.homeFurnitureId, room.homeFurnitureId);
+    const unbound = { homeLayoutId: null, homeRoomId: null, homeFurnitureId: null };
+    const clear = await json(path, wardrobePatch(location, unbound));
+    assert.equal(clear.status, 200);
+    assert.equal(find(clear.body.snapshot).homeFurnitureId, null);
+    if (scenario === 'switched') {
+      const change = await json(path, wardrobePatch(unbound, { ...room, homeLayoutId: 'live' }));
+      assert.equal(change.status, 200);
+      assert.equal(find(change.body.snapshot).homeLayoutId, 'live');
+    }
+  }
 });
 
 test('month counts keep wardrobe and diet independent on shared dates and month boundaries', () => {

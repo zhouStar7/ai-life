@@ -192,7 +192,7 @@ function buildFurnitureGroup(item: LayoutFurniture, selected: boolean): THREE.Gr
   group.userData = { pick: { kind: 'furniture', id: item.id } };
 
   const baseMat = new THREE.MeshStandardMaterial({
-    color: item.color,
+    color: selected ? '#17b7ad' : item.color,
     roughness: 0.72,
     metalness: 0.05,
     emissive: selected ? new THREE.Color('#08757b') : new THREE.Color('#000000'),
@@ -749,7 +749,7 @@ export function Scene3DView({
         if (!stateRef.current.editMode && picked.entityId) {
           stateRef.current.onBrowseDevice(picked.entityId);
         }
-      } else if (picked.kind === 'furniture' && stateRef.current.editMode) {
+      } else if (picked.kind === 'furniture') {
         stateRef.current.onSelect({ kind: 'furniture', id: picked.id });
       } else if (picked.kind === 'room') {
         if (stateRef.current.editMode) {

@@ -18,7 +18,7 @@ import {
 } from '../../../../shared/homeLayout';
 import { api, errorDetail } from '../../api/client';
 import { uid } from '../../format';
-import type { HomeAreaView, HomeEntityView, RoomEnvironmentSummary } from '../../types';
+import type { WardrobeItem, HomeAreaView, HomeEntityView, RoomEnvironmentSummary } from '../../types';
 import { Modal } from '../ui';
 import { Floorplan2DView, type SpatialSelection } from './Floorplan2DView';
 import { Scene3DView } from './Scene3DView';
@@ -26,6 +26,8 @@ import { SpatialDevicePopover } from './SpatialDevicePopover';
 import './home3d.css';
 
 interface HomeSpatialWorkspaceProps {
+  focus: URLSearchParams;
+  items: WardrobeItem[];
   mode: '3d' | '2d';
   onChangeMode: (next: '3d' | '2d') => void;
   entities: HomeEntityView[];
@@ -38,6 +40,8 @@ interface HomeSpatialWorkspaceProps {
 }
 
 export function HomeSpatialWorkspace({
+  focus,
+  items,
   mode,
   onChangeMode,
   entities,
@@ -48,6 +52,7 @@ export function HomeSpatialWorkspace({
   onControl,
   onOpenDetail,
 }: HomeSpatialWorkspaceProps) {
+  const [cabinetId, setCabinetId] = useState<string | null>(null);
   const [schemes, setSchemes] = useState<HomeLayoutSchemeView[]>([]);
   const [activeSchemeId, setActiveSchemeId] = useState<string | null>(null);
   const [baseLayout, setBaseLayout] = useState<HomeLayoutData>(() => generateStarterLayout(areas, entities));
@@ -96,10 +101,17 @@ export function HomeSpatialWorkspace({
         setSchemeName(active.name);
         setSchemeVersion(active.version);
         setBaseLayout(active.data);
+        const room = focus.get('focusRoom');
+        const target = active.data.furniture.find(f => f.id === focus.get('focusFurniture')
+          && f.kind === 'wardrobe' && f.roomId === room);
+        if (active.active && target && (!focus.has('layout') || focus.get('layout') === active.id)) {
+          setFocusedRoomId(room);
+          setSelection({ kind: 'furniture', id: target.id });
+        }
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [apiOnline]);
+  }, [apiOnline, focus]);
 
   const commitDraft = (updater: (prev: HomeLayoutData) => HomeLayoutData) => {
     setDraft((prev) => {
@@ -198,6 +210,7 @@ export function HomeSpatialWorkspace({
   const switchScheme = async (id: string) => {
     const found = schemes.find((s) => s.id === id);
     if (!found) return;
+    setSelection(null);
     setActiveSchemeId(found.id);
     setSchemeName(found.name);
     setSchemeVersion(found.version);
@@ -205,7 +218,8 @@ export function HomeSpatialWorkspace({
     setFocusedRoomId(null);
     setBrowseEntityId(null);
     if (apiOnline && isOwner) {
-      await api(`/api/home/layouts/${id}/activate`, { method: 'POST' }).catch(() => {});
+      await api<{ layouts: HomeLayoutSchemeView[] }>(`/api/home/layouts/${id}/activate`, { method: 'POST' })
+        .then(res => setSchemes(res.layouts)).catch(() => setNotice('方案未能生效'));
     }
   };
 
@@ -326,6 +340,22 @@ export function HomeSpatialWorkspace({
   };
 
   const selectedRoom = selection?.kind === 'room' ? currentLayout.rooms.find((r) => r.id === selection.id) ?? null : null;
+  const cabinet = currentLayout.furniture.find(f => f.id === cabinetId && f.kind === 'wardrobe');
+  const contents = cabinet ? items.filter(item => item.homeLayoutId === activeSchemeId
+    && item.homeRoomId === cabinet.roomId && item.homeFurnitureId === cabinet.id) : [];
+  const selectObject = (next: SpatialSelection) => {
+    if (!editMode && next?.kind === 'furniture') {
+      const f = currentLayout.furniture.find(row => row.id === next.id);
+      if (f?.kind !== 'wardrobe') return;
+      if (!schemes.some(row => row.active && row.id === activeSchemeId)) {
+        setNotice('请先保存并启用此户型，再查看柜内单品。');
+        return;
+      }
+      setCabinetId(f.id);
+    }
+    setSelection(next);
+  };
+
   const selectedFurniture = selection?.kind === 'furniture' ? currentLayout.furniture.find((f) => f.id === selection.id) ?? null : null;
   const selectedDevice = selection?.kind === 'device' ? currentLayout.devices.find((d) => d.id === selection.id) ?? null : null;
 
@@ -490,6 +520,12 @@ export function HomeSpatialWorkspace({
         </div>
       ) : null}
 
+      {cabinet && <Modal title={`${currentLayout.rooms.find(r => r.id === cabinet.roomId)?.name ?? ''} · ${cabinet.label}`}
+        onClose={() => setCabinetId(null)}>
+        <h3>我的单品 · {contents.length} 件</h3>
+        {contents.length ? contents.map(item => <p key={item.id}>{item.name} · {item.color} · {item.category}</p>)
+          : <p className="muted">这个衣柜里还没有你的单品。</p>}
+      </Modal>}
       {notice ? <p className="muted" style={{ margin: '0 4px', fontSize: 12 }}>{notice}</p> : null}
 
       <div className={`spatial-stage-wrap${editMode ? ' with-inspector' : ''}`}>
@@ -505,7 +541,7 @@ export function HomeSpatialWorkspace({
               topDown={topDown}
               focusedRoomId={focusedRoomId}
               selection={selection}
-              onSelect={setSelection}
+              onSelect={selectObject}
               onFocusRoom={setFocusedRoomId}
               onBrowseDevice={(eid) => setBrowseEntityId(eid)}
               onWebGLUnavailable={() => {
@@ -524,7 +560,7 @@ export function HomeSpatialWorkspace({
               focusedRoomId={focusedRoomId}
               selection={selection}
               calibrating={calibrating}
-              onSelect={setSelection}
+              onSelect={selectObject}
               onFocusRoom={setFocusedRoomId}
               onBrowseDevice={(eid) => setBrowseEntityId(eid)}
               onMoveItem={moveItem}

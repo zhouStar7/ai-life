@@ -74,6 +74,7 @@ export interface ClothingArchive {
 }
 export interface WardrobeItem extends ClothingArchive {
   storageLocation?: string | null;
+  homeLayoutId?: string | null;
   homeRoomId?: string | null;
   homeFurnitureId?: string | null;
 
@@ -403,7 +404,7 @@ export interface BillDraft extends BillIdentity {
   note: string;
 }
 
-export type ClothingDraft = ClothingArchive & Pick<WardrobeItem, 'status' | 'storageLocation' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'standardized' | 'originalCover' | 'price'>;
+export type ClothingDraft = ClothingArchive & Pick<WardrobeItem, 'status' | 'storageLocation' | 'homeLayoutId' | 'homeRoomId' | 'homeFurnitureId' |  'name' | 'category' | 'season' | 'color' | 'occasion' | 'cover' | 'standardized' | 'originalCover' | 'price'>;
 
 export interface Budgets {
   total: number;

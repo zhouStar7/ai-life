@@ -195,7 +195,10 @@ export function Floorplan2DView({
       <g
         key={item.id}
         transform={`translate(${cx}, ${cz}) rotate(${item.rotation})`}
-        style={{ cursor: editMode ? 'grab' : 'default' }}
+        style={{ cursor: editMode ? 'grab' : item.kind === 'wardrobe' ? 'pointer' : 'default' }}
+        onClick={() => {
+          if (!editMode && item.kind === 'wardrobe') onSelect({ kind: 'furniture', id: item.id });
+        }}
         onPointerDown={(e) => startDrag(e, { kind: 'furniture', id: item.id }, item.x, item.z)}
       >
         <rect
@@ -206,7 +209,7 @@ export function Floorplan2DView({
           rx={item.kind === 'plant' ? w / 2 : 5}
           fill={item.color}
           fillOpacity={0.85}
-          stroke={isSel ? 'var(--primary)' : '#3f4542'}
+          stroke={isSel ? '#08757b' : '#3f4542'}
           strokeWidth={isSel ? 2.5 : 1}
         />
         {showLabels ? (
