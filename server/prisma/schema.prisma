@@ -136,6 +136,7 @@ model WardrobeItem {
   liking          Int?
   fitFeeling      String?
   storageLocation String?
+  homeLayoutId    String?
   homeRoomId      String?
   homeFurnitureId String?
   legacyWears     Int?

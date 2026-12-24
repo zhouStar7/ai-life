@@ -1,3 +1,4 @@
+import { wardrobePatch } from './wardrobePatch';
 import type { WeatherDraft, WeatherReport, WeatherSettings } from '../../shared/weather';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
@@ -131,7 +132,7 @@ interface StoreValue {
   addItems: (inputs: ClothingDraft[]) => Promise<boolean>;
   recognizeClothing: (image: string) => Promise<ClothingDraft | 'manual' | null>;
   draftFromOrder: (input: string | TaobaoProduct[], useModel?: boolean) => Promise<ImportPreview>;
-  updateItem: (item: WardrobeItem) => Promise<boolean>;
+  updateItem: (previous: WardrobeItem, item: WardrobeItem) => Promise<boolean>;
   restoreItem: (id: string) => Promise<boolean>;
   savePlan: (plan: Omit<OutfitPlan, 'id'> & { originalIds?: string[] }, id?: string) => Promise<boolean>;
   saveWear: (log: Omit<WearLog, 'id'>, id?: string) => Promise<boolean>;
@@ -816,8 +817,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       }
       return localOrderPreview(input);
     },
-    updateItem: async (item) => {
-      return commit(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(item) }, () => {
+    updateItem: async (previous, item) => {
+      return commit(`/api/items/${item.id}`, wardrobePatch(previous, item), () => {
         setItems((current) => current.map((row) => (row.id === item.id ? item : row)));
         toast('单品已更新');
       }, () => toast('单品已更新'));

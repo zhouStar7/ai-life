@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { computeRoomEnvironments, isControllableDomain } from '../../../shared/home';
 import { useAuth } from '../auth';
@@ -66,6 +67,7 @@ function fallbackEntityFromDevice(device: ReturnType<typeof useStore>['devices']
 
 export function HomePage() {
   const store = useStore();
+  const [focus] = useSearchParams();
   const auth = useAuth();
   const isOwner = auth.session.demo || auth.session.member?.isOwner !== false;
 
@@ -257,6 +259,8 @@ export function HomePage() {
           {viewMode !== 'cards' ? (
             <Suspense fallback={<div className="card" style={{ marginBottom: 14, padding: 24 }}>正在加载 2D/3D 空间视图…</div>}>
               <HomeSpatialWorkspace
+                focus={focus}
+                items={store.items}
                 mode={viewMode}
                 onChangeMode={(next) => setViewMode(next)}
                 entities={allEntities}

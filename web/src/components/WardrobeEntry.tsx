@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import type { HomeLayoutSchemeView } from '../../../shared/homeLayout';
 import { useEffect, useId, useRef, useState } from 'react';
 import { modelDestination } from '../../../shared/modelEndpoint';
 import { MAX_TAOBAO_ROWS, MAX_TAOBAO_TEXT, type TaobaoProduct } from '../../../shared/taobaoImport';
@@ -33,13 +35,39 @@ function itemPayload(draft: EntryDraft): ClothingDraft {
   };
 }
 
-function EntryFields({ wishlist, draft, onChange, disabled, autoFocus }: {
+function useCabinets() {
+  const [layout, setLayout] = useState<HomeLayoutSchemeView>();
+  useEffect(() => {
+    let cancelled = false;
+    void api<{ layouts: HomeLayoutSchemeView[] }>('/api/home/layouts').then(({ layouts }) => {
+      if (!cancelled) setLayout(layouts.find(row => row.active));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  if (!layout) return [];
+  return layout.data.rooms.flatMap(room => layout.data.furniture
+    .filter(f => f.kind === 'wardrobe' && f.roomId === room.id)
+    .map((f, index, cabinets) => ({ homeLayoutId: layout.id, homeRoomId: room.id, homeFurnitureId: f.id,
+      label: room.name + ' · ' + f.label + (cabinets.length > 1 ? ' ' + (index + 1) : '') })));
+}
+
+type Cabinets = ReturnType<typeof useCabinets>;
+
+function cabinetFor(cabinets: Cabinets, item: EntryDraft | WardrobeItem) {
+  return cabinets.find(c => c.homeLayoutId === item.homeLayoutId && c.homeRoomId === item.homeRoomId
+    && c.homeFurnitureId === item.homeFurnitureId);
+}
+
+function EntryFields({ cabinets, wishlist, draft, onChange, disabled, autoFocus }: {
+  cabinets: Cabinets;
   wishlist?: boolean;
   draft: EntryDraft;
   onChange: (patch: Partial<EntryDraft>) => void;
   disabled: boolean;
   autoFocus?: boolean;
 }) {
+  const selected = cabinetFor(cabinets, draft);
+  const unavailable = !!draft.homeFurnitureId && !selected;
   const priceErrorId = useId();
   const invalidPrice = !validPrice(draft.price);
   return (
@@ -66,6 +94,18 @@ function EntryFields({ wishlist, draft, onChange, disabled, autoFocus }: {
         <Field key={key} label={label}><input type="number" disabled={disabled} min={key.startsWith('temp') ? -80 : 1} max={key.startsWith('temp') ? 80 : 5}
           value={draft[key] ?? ''} onChange={e => onChange({ [key]: e.target.value === '' ? null : Number(e.target.value) })} /></Field>)}
       </div></details>
+      {!wishlist && <Field label="家庭衣柜" wide>
+        <select disabled={disabled} value={unavailable ? 'missing' : selected ? 'id:' + selected.homeFurnitureId : ''}
+          onChange={event => {
+            const next = cabinets.find(c => 'id:' + c.homeFurnitureId === event.target.value);
+            onChange({ homeLayoutId: next?.homeLayoutId ?? null, homeRoomId: next?.homeRoomId ?? null,
+              homeFurnitureId: next?.homeFurnitureId ?? null });
+          }}>
+          <option value="">{cabinets.length ? '不绑定 · 使用文字位置' : '暂无可选衣柜 · 请在家居保存户型'}</option>
+          {unavailable && <option value="missing" disabled>原衣柜不可用</option>}
+          {cabinets.map(c => <option key={c.homeFurnitureId} value={'id:' + c.homeFurnitureId}>{c.label}</option>)}
+        </select>
+      </Field>}
       <Field label="收纳位置"><input maxLength={160} placeholder="例如 主卧衣柜第二层" value={draft.storageLocation ?? ''} disabled={disabled} onChange={event => onChange({ storageLocation: event.target.value })} /></Field>
       <Field label="场合 / 风格"><input value={draft.occasion} disabled={disabled} onChange={(event) => onChange({ occasion: event.target.value })} /></Field>
       <Field label="购入价格（元，选填）" wide>
@@ -85,7 +125,9 @@ export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnc
   onAnchor?: (itemId: string) => void;
 }) {
   const store = useStore();
+  const cabinets = useCabinets();
   const editing = typeof initial === 'object' && 'id' in initial ? initial : null;
+  const cabinet = editing && cabinetFor(cabinets, editing);
   const fromPhoto = initial !== 'new' && !editing;
   const [view, setView] = useState<'detail' | 'edit' | 'remove'>(editing ? 'detail' : 'edit');
   const [draft, setDraft] = useState(() => entryDraft(initial === 'new' ? blankDraft() : initial));
@@ -104,7 +146,7 @@ export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnc
     setRetryMessage('');
     try {
       const cover = await standardPhoto({ itemId: editing.id });
-      if (!cover || !await store.updateItem({ ...editing, cover, standardized: true, originalCover: editing.originalCover ?? '' })) {
+      if (!cover || !await store.updateItem(editing, { ...editing, cover, standardized: true, originalCover: editing.originalCover ?? '' })) {
         setRetryMessage(store.imageModel.configured ? '生成失败，已保留现有照片。' : '请先在设置中配置图片模型。');
         return;
       }
@@ -168,7 +210,7 @@ export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnc
     if (busy || !draft.name.trim() || !draft.color.trim() || !validPrice(draft.price)) return;
     const payload = itemPayload(draft);
     if (editing) {
-      if (await store.updateItem({ ...editing, ...payload })) {
+      if (await store.updateItem(editing, { ...editing, ...payload })) {
         setRetryMessage('');
         setOriginal(false);
         setView('detail');
@@ -212,7 +254,10 @@ export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnc
               <div><dt>分类</dt><dd>{editing.category === '鞋包' ? '鞋包（请编辑确认分类）' : editing.category}</dd></div>
               <div><dt>颜色</dt><dd>{editing.color}</dd></div>
               <div><dt>季节</dt><dd>{editing.season}</dd></div>
-              <div><dt>收纳位置</dt><dd>{editing.storageLocation || '未填写'}</dd></div>
+              <div><dt>收纳位置</dt><dd>{cabinet
+                ? <Link className="btn-text" to={'/home?' + new URLSearchParams({ focusRoom: cabinet.homeRoomId,
+                    focusFurniture: cabinet.homeFurnitureId, layout: cabinet.homeLayoutId })}>{cabinet.label} ↗</Link>
+                : editing.storageLocation || '未填写'}</dd></div>
               <div><dt>场合 / 风格</dt><dd>{editing.occasion}</dd></div>
               <div><dt>确认实穿</dt><dd>{editing.wears} 次</dd></div>
               {!!editing.legacyWears && <div><dt>历史参考</dt><dd>{editing.legacyWears} 次</dd></div>}
@@ -263,7 +308,7 @@ export function ItemModal({ wishlist, initial, onClose, onAdded, onRemove, onAnc
                   disabled={busy} onChange={e => patch({ sourceUrl: e.target.value })} />
                 <button className="btn-ghost" type="button" disabled={busy || !draft.sourceUrl} onClick={importWish}>读取商品</button>
               </div>}
-              <EntryFields wishlist={wishlist} draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
+              <EntryFields cabinets={cabinets} wishlist={wishlist} draft={draft} onChange={patch} disabled={busy} autoFocus={!fromPhoto} />
               {similar.length > 0 && <p className="note" style={{ marginTop: 12 }}>衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p>}
               <div className="modal-actions">
                 <button type="button" className="btn-ghost" onClick={cancel} disabled={busy}>取消</button>
@@ -285,6 +330,7 @@ export function BatchModal({ initial, note, onClose, onAdded }: {
   initial: ImportDraft[]; note?: string; onClose: () => void; onAdded?: () => void;
 }) {
   const store = useStore();
+  const cabinets = useCabinets();
   const [rows, setRows] = useState(() => initial.map(batchRow));
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -337,7 +383,7 @@ export function BatchModal({ initial, note, onClose, onAdded }: {
                 {draft.cover ? <button type="button" className="btn-text small" disabled={busy} onClick={() => patch(key, { cover: '', originalCover: '' })}>移除照片</button> : null}
               </div>
               {displayPrice != null ? <p className="muted">页面参考价 {yuan(displayPrice)}</p> : null}
-              <EntryFields draft={draft} onChange={(next) => patch(key, next)} disabled={busy} />
+              <EntryFields cabinets={cabinets} draft={draft} onChange={(next) => patch(key, next)} disabled={busy} />
               {similar.length > 0 ? <p className="note">衣橱里已有相近单品：{similar.map((item) => item.name).join('、')}</p> : null}
               <button type="button" className="btn-text small" disabled={busy} onClick={() => setRows((current) => current.filter((row) => row.key !== key))}>去掉这件</button>
             </fieldset>
