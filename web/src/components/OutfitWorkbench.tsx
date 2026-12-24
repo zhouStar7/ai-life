@@ -1014,3 +1014,24 @@ export function OutfitWorkbench({
     </div>
   );
 }
+
+export function WishlistWorkbench({ wish }: { wish: WardrobeItem }) {
+  const { items } = useStore();
+  const [ids, setIds] = useState([wish.id]);
+  const [selected, select] = useState<string | null>(wish.id);
+  const [layers, change] = useState(() => fitLayers([], ids, []));
+  const pieces = [{ ...wish, name: '想买 · ' + wish.name }, ...items.filter(i => ids.includes(i.id))];
+  function toggle(id: string) {
+    const next = [wish.id, ...items.filter(i => i.id === id ? !ids.includes(id) : ids.includes(i.id)).map(i => i.id)];
+    change(fitLayers(ids, next, layers));
+    setIds(next);
+    select(next.includes(id) ? id : wish.id);
+  }
+  return <>
+    <p>想买 · {wish.name}　仅模拟，不保存为计划或实穿。</p>
+    <FreeformCanvas items={pieces} layers={layers} selected={selected} select={select} change={change} />
+    <p>从我的衣橱添加或移除</p>
+    <div className="row-actions">{items.map(i => <button key={i.id} aria-pressed={ids.includes(i.id)}
+      className={ids.includes(i.id) ? 'btn' : 'btn-ghost'} onClick={() => toggle(i.id)}>{i.name}</button>)}</div>
+  </>;
+}

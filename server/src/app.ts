@@ -1,3 +1,4 @@
+import { registerWishlist } from "./routes/wishlist.js";
 import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -114,7 +115,7 @@ export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?:
   registerAuth(app, rawDb, options.auth === true);
   registerSnapshot(app, db);
   registerCalendar(app, db);
-  registerWardrobe(app, db);
+  registerWardrobe(app, db); registerWishlist(app, db);
   registerDiet(app, db);
   registerPantry(app, db);
   registerShopping(app, db);
