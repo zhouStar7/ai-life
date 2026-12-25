@@ -156,9 +156,10 @@ interface StoreValue {
   updateMeal: (meal: Meal) => Promise<boolean>;
   removeMeal: (id: string) => Promise<boolean>;
   addRecipe: (input: Omit<Recipe, 'id'>) => Promise<boolean>;
-  previewRecipeImport: (input: { urlOrText?: string; text?: string; images?: string[] }) => Promise<RecipeImportPreview | null>;
+  previewRecipeImport: (input: { urlOrText?: string; text?: string; images?: string[] }) => Promise<RecipeImportPreview>;
   updateRecipe: (id: string, patch: Partial<Omit<Recipe, 'id'>>) => Promise<boolean>;
   removeRecipe: (id: string) => Promise<boolean>;
+  kitchen: (id: string, action: 'save' | 'plan' | 'shop' | 'finish', date: string, servings: number, deduct?: boolean) => Promise<boolean>;
   applyRecipe: (id: string, date?: string, servings?: number) => Promise<boolean>;
   addMealPlan: (input: { date: string; slot: Meal['slot']; recipeId?: string; title?: string; plannedServings?: number; note?: string }) => Promise<boolean>;
   updateMealPlan: (id: string, patch: Partial<Pick<MealPlan, 'date' | 'slot' | 'title' | 'plannedServings' | 'status' | 'note'>>) => Promise<boolean>;
@@ -1156,15 +1157,10 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
           },
         };
       }
-      try {
-        return await api<RecipeImportPreview>('/api/recipes/import/preview', {
-          method: 'POST',
-          body: JSON.stringify(input),
-        });
-      } catch (error) {
-        toast(errorDetail(error));
-        return null;
-      }
+      return api<RecipeImportPreview>('/api/recipes/import/preview', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
     },
     updateRecipe: async (id, patch) => {
       return commit(`/api/recipes/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }, () => {
@@ -1179,6 +1175,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         toast('已删除菜谱');
       }, () => toast('已删除菜谱'));
     },
+    kitchen: (id, action, date, servings, deduct) => commit('/api/recipes/' + encodeURIComponent(id) + '/kitchen', {
+      method: 'POST', body: JSON.stringify({ action, date, servings, deduct }),
+    }, undefined, () => toast({ save: '已收藏到我的食谱', plan: '已排进餐单', shop: '已核对缺料并更新备菜清单', finish: '已记录饮食' }[action])),
     applyRecipe: async (id, date = localDate(), servings) => {
       const recipe = recipes.find((item) => item.id === id);
       if (!recipe) return false;

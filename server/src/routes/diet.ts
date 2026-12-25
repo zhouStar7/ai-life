@@ -1,3 +1,4 @@
+import { builtIn, discover, catalogCover } from '../recipeCatalog.js';
 import type { PrismaClient } from '@prisma/client';
 import type { Hono } from 'hono';
 import { estimateMeal, mealDate, pickRecipe, recipeTags } from '../dietPlan.js';
@@ -11,6 +12,7 @@ import { recognizeMealPhoto, sanitizeMealItems } from '../adapters/mealVision.js
 import { BlockedUrlError, previewRecipeImport } from '../adapters/recipeImport.js';
 import { photoData, readDietPhoto, removeUnusedDietPhoto, storeDietPhoto } from '../photos.js';
 import {
+  buildShoppingDiff, normalizeIngredientName, pantryExpiryInfo,
   inferIngredientCategory,
   normalizeUnit,
   PANTRY_CATEGORIES,
@@ -258,6 +260,93 @@ export function registerDiet(app: Hono, db: PrismaClient) {
     await db.$transaction(async (tx) => {
       const existing = await tx.meal.delete({ where: { id: c.req.param('id') } });
       if (existing.photo) await removeUnusedDietPhoto(tx, existing.photo);
+    });
+    return c.json({ snapshot: await readSnapshot(db) });
+  });
+
+  app.get('/api/recipes/:id/catalog-cover', c => {
+    const bytes = catalogCover(c.req.param('id'));
+    return bytes ? new Response(bytes, { headers: {
+      'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    } }) : c.json({ error: 'missing' }, 404);
+  });
+
+  app.get('/api/recipes/discover', async c => {
+    return c.json(discover(c.req.query(), await db.pantryItem.findMany()));
+  });
+
+  app.post('/api/recipes/:id/kitchen', async c => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => ({}));
+    const { action, servings, date } = body;
+    if (!isLocalDate(date) || !Number.isInteger(servings) || servings < 1 || servings > 6 ||
+        !['shop', 'finish', 'plan', 'save'].includes(action)) return c.json({ error: 'invalid' }, 400);
+    const system = id.startsWith('builtin-') ? builtIn(id) : undefined;
+    const personal = system ? null : await db.recipe.findUnique({ where: { id } });
+    const dish = system ?? (personal && { ...personal, ingredients: readJson<RecipeIngredient[]>(personal.ingredientsJson, []) });
+    if (!dish) return c.json({ error: 'missing' }, 404);
+    const today = localDate();
+    const factor = servings / Math.max(0.1, dish.servings);
+    await db.$transaction(async tx => {
+      if (action === 'save' || action === 'plan') {
+        let recipeId = id;
+        if (system) {
+          const { name, tags, slot, kcal, protein, carb, fat, prepMinutes, notes } = system;
+          const ingredientsJson = JSON.stringify(system.ingredients);
+          const existing = await tx.recipe.findFirst({ where: { name, ingredientsJson, notes } });
+          recipeId = existing?.id ?? uid('r');
+          if (!existing) await tx.recipe.create({ data: {
+            id: recipeId, name, tags: JSON.stringify(tags), slot, kcal, protein, carb, fat, prepMinutes,
+            notes, ingredientsJson, stepsJson: JSON.stringify(system.steps), servings: system.servings,
+          } });
+        }
+        if (action === 'plan') await tx.mealPlan.create({ data: {
+          id: uid('mp'), date, recipeId, slot: dish.slot, title: dish.name, plannedServings: servings,
+        } });
+        return;
+      }
+      const pantry = await tx.pantryItem.findMany({ orderBy: { expiresAt: { sort: 'asc', nulls: 'last' } } });
+      if (action === 'shop') {
+        const diff = buildShoppingDiff([{ id, recipeId: id, status: 'planned', plannedServings: dish.servings }],
+          [dish], pantry, today);
+        const pending = await tx.shoppingItem.findMany({ where: { checked: false, status: { in: ['need_buy','need_confirm'] } } });
+        for (const item of diff) {
+          if (item.status === 'in_stock') continue;
+          const { name, normalizedName, category, quantity, unit, rawAmount, status, pantrySummary } = item;
+          const existing = pending.find(p => p.normalizedName === normalizedName && normalizeUnit(p.unit) === unit);
+          if (!existing) await tx.shoppingItem.create({ data: {
+            id: uid('shop'), name, normalizedName, category, quantity, unit, rawAmount, status, pantrySummary,
+          } });
+          else if (quantity != null && existing.quantity != null && quantity > existing.quantity) {
+            await tx.shoppingItem.update({ where: { id: existing.id }, data: { quantity, rawAmount, status, pantrySummary } });
+          }
+        }
+        return;
+      }
+      const now = new Date();
+      await tx.meal.create({ data: {
+        id: uid('m'), slot: dish.slot, name: dish.name, date, time: now.toTimeString().slice(0,5),
+        kcal: Math.round(dish.kcal * factor), protein: Math.round(dish.protein * factor),
+        carb: Math.round(dish.carb * factor), fat: Math.round(dish.fat * factor),
+        accuracy: 'estimated', source: 'recipe', recipeId: system ? '' : id, servings,
+      } });
+      if (body.deduct !== true) return;
+      for (const ingredient of dish.ingredients) {
+        if (!ingredient.quantity || !ingredient.unit) continue;
+        let left = round2(ingredient.quantity * factor);
+        for (const p of pantry) {
+          if (left <= 0) break;
+          if (p.normalizedName !== normalizeIngredientName(ingredient.name) || p.trackingMode !== 'quantity' ||
+              !p.quantity || p.stockStatus === 'out' || normalizeUnit(p.unit) !== normalizeUnit(ingredient.unit) ||
+              pantryExpiryInfo(p.expiresAt, today, p.remindDaysBefore).status === 'expired') continue;
+          const used = Math.min(left, p.quantity);
+          p.quantity = round2(p.quantity - used);
+          left = round2(left - used);
+          await tx.pantryItem.update({ where: { id: p.id }, data: {
+            quantity: p.quantity, stockStatus: p.quantity ? p.stockStatus : 'out',
+          } });
+        }
+      }
     });
     return c.json({ snapshot: await readSnapshot(db) });
   });

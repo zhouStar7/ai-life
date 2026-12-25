@@ -196,7 +196,7 @@ export function DietPage() {
           {upcomingPlanCount > 0 ? <span className="badge">{upcomingPlanCount}</span> : null}
         </button>
         <button type="button" className={`diet-tab ${activeTab === 'recipes' ? 'active' : ''}`} data-testid="diet-tab-recipes" onClick={() => setTab('recipes')}>
-          餐谱
+          食谱
           <span className="badge">{store.recipes.length}</span>
         </button>
         <button type="button" className={`diet-tab ${activeTab === 'pantry' ? 'active' : ''}`} data-testid="diet-tab-pantry" onClick={() => setTab('pantry')}>

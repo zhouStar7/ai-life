@@ -87,7 +87,7 @@ test('M3 SSRF guard blocks loopback, metadata, private IPs, and non-http schemes
   }
 });
 
-test('M3 handles Xiaohongshu 403 block, Bilibili metadata partial/ok, Xiachufang fetch, and screenshot fallback without writing DB', async () => {
+test('M3 handles Xiaohongshu 403 block, Bilibili metadata partial/ok, and multi-image preview without writing DB', async () => {
   const publicLookup = async () => ['93.184.216.34'];
   const recipesBefore = await db.recipe.count();
 
@@ -163,7 +163,7 @@ test('M3 handles Xiaohongshu 403 block, Bilibili metadata partial/ok, Xiachufang
       headers: { 'content-type': 'application/json', 'idempotency-key': 'recipe-import-preview-1' },
       body: JSON.stringify({
         text: '小红书刷到的减脂素菜',
-        images: [TINY_PNG],
+        images: [TINY_PNG, TINY_PNG],
       }),
     });
     assert.equal(res.status, 200);
@@ -172,11 +172,17 @@ test('M3 handles Xiaohongshu 403 block, Bilibili metadata partial/ok, Xiachufang
     assert.equal(body.draft.name, '蒜蓉西兰花');
     assert.equal(body.draft.ingredients.length, 2);
     assert.equal(body.draft.steps.length, 2);
-    assert.ok(capturedBody.includes('image_url'));
+    assert.equal(capturedBody.split(TINY_PNG).length - 1, 2);
     // Preview must NEVER write into Recipe table.
     assert.equal(await db.recipe.count(), recipesBefore);
   } finally {
     globalThis.fetch = originalFetch;
     await db.profile.update({ where: { id: 'local' }, data: { modelBase: '', modelName: '', modelKey: '' } });
+  }
+});
+
+test('excluded publishers never reach network lookup', async () => {
+  for (const domain of ['www.xiachufang.com','meishichina.com','www.lxjchina.com']) {
+    await assert.rejects(assertSafePublicUrl('https://'+domain,async()=>assert.fail('unexpected lookup')),BlockedUrlError);
   }
 });
