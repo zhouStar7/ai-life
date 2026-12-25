@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom';
+import { all, labels, useModules } from '../modules';
+import { Updates } from '../components/Updates';
+import './settings.css';
 import { WardrobeProfileSettings } from '../components/WardrobeProfileSettings';
 import { useState } from 'react';
 import { useStore } from '../store';
@@ -12,10 +16,17 @@ import { useAuth } from '../auth';
 import { yuan } from '../format';
 import { currentTheme, selectTheme, THEMES } from '../theme';
 
+
+const categories = { general:'通用', appearance:'外观', model:'模型', modules:'功能模块', updates:'系统更新' };
 export function SettingsPage() {
   const store = useStore();
   const { session } = useAuth();
   const canConfigure = Boolean(session.member?.isOwner || session.demo);
+
+  const m = useModules();
+  const [params,setParams] = useSearchParams();
+  const requested = params.get('category') ?? '';
+  const category = Object.hasOwn(categories,requested) ? requested : 'general';
   const [budgetEdits, setBudgetEdits] = useState<Partial<Budgets>>({});
   const draft = { ...store.budgets, ...budgetEdits };
   const [testDevice, setTestDevice] = useState('');
@@ -31,9 +42,21 @@ export function SettingsPage() {
       <header className="page-head">
         <h1 className="display">设置</h1>
       </header>
-      <WardrobeProfileSettings />
-      <ThemeSettings />
-      <AccountSettings />
+
+      <div className="settings-layout" data-detail={category === requested}>
+        <nav className="settings-nav card" aria-label="设置分类">
+          {Object.entries(categories).map(([key,name]) => <button key={key} type="button"
+            aria-current={category === key ? 'page' : undefined} onClick={()=>setParams({category:key})}>
+            {name}<span aria-hidden="true">›</span></button>)}
+        </nav>
+        <div className="settings-detail">
+          <button className="btn-ghost settings-back" onClick={()=>setParams({})}>‹ 全部设置</button>
+          {category === 'general' && <>
+            <AccountSettings />
+            <WardrobeProfileSettings enabled={m.wardrobe} />
+            <WeatherSettings canEdit={canConfigure} />
+            {m.travel && <PackingCache />}
+            {m.spending && (
       <article className="card">
         <h2>月预算</h2>
         <p className="muted">支出统计和各模块预算条会读这里的数字。</p>
@@ -52,12 +75,11 @@ export function SettingsPage() {
           </div>
         </form>
       </article>
-      <PackingCache />
-      <WeatherSettings canEdit={canConfigure} />
-      <ModelSettings canEdit={canConfigure} />
+            )}
+            {m.home && canConfigure && (
       <article className="card">
         <h2>数据接入</h2>
-        <div className="toggle-row"><span>账单导入</span><span className="chip">CSV / 截图</span></div>
+        {m.spending && <div className="toggle-row"><span>账单导入</span><span className="chip">CSV / 截图</span></div>}
         <div className="toggle-row"><span>智能家居</span><span className="chip">{store.home.connected ? '已连接' : '未连接'}</span></div>
         <p className="muted">同步读取设备清单。选择测试设备后可预览动作。令牌保存在本机服务中。</p>
         <form
@@ -84,7 +106,24 @@ export function SettingsPage() {
           <option value="">选择设备</option>{store.devices.map((d) => <option key={d.id} value={d.id} disabled={d.offline}>{d.name}（{d.id}）{d.offline ? ' · 离线' : ''}</option>)}
         </select></label><button className="btn-ghost" disabled={!store.devices.some((d) => d.id === testDevice && !d.offline) || store.saving} onClick={() => store.toggleDevice(testDevice)}>预览测试动作</button></div>}
       </article>
-      <VoiceSettings />
+            )}
+            {m.full && <VoiceSettings />}
+          </>}
+          {category === 'appearance' && <ThemeSettings />}
+          {category === 'model' && <ModelSettings canEdit={canConfigure} />}
+          {category === 'modules' && <section className="card">
+            <h2>功能模块</h2>
+            <p className="muted">仅影响我的账号，其他设备会同步。关闭后保留历史记录。</p>
+            {labels.map((label,i) => <label className="module-option" key={label}>
+              {label}<input type="checkbox" role="switch" checked={Boolean(m.mask & (1 << i))}
+                disabled={m.busy} onChange={()=>void m.save(m.mask ^ (1 << i))} />
+            </label>)}
+            <div className="modal-actions"><button className="btn-ghost" disabled={m.busy || m.full} onClick={()=>void m.save(all)}>恢复默认</button></div>
+            <p role="status">{m.error || (m.busy ? '正在保存…' : !m.mask ? '全部已关闭，可随时从设置重新开启。' : '')}</p>
+          </section>}
+          {category === 'updates' && <Updates owner={!!session.member?.isOwner && !session.demo} />}
+        </div>
+      </div>
     </div>
   );
 }

@@ -543,6 +543,7 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
       // 2a. 支：记一笔支出
       const expenseMatch = utterance.match(/(?:记一笔|记账|花了|消费|买了|打车|午饭|晚饭|早饭|咖啡).*?(\d+(?:\.\d{1,2})?)\s*(?:元|块|rmb|¥)?/i);
       if (expenseMatch && /(记一笔|记账|花了|消费)/.test(utterance)) {
+        if (!snap.budgets) return { replyText: '请先启用账本模块。', route: 'life_rule', executedActions: [], cardHref: '/settings?category=modules' };
         const amount = Number(expenseMatch[1]);
         const cents = yuanToCents(amount);
         if (cents && cents > 0) {
@@ -563,6 +564,7 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
 
       // 2b. 支：查预算/支出
       if (/(本月|这个月).*(花了|支出|预算)|预算还剩|还剩多少预算/.test(utterance)) {
+        if (!snap.budgets) return { replyText: '请先启用账本模块。', route: 'life_rule', executedActions: [], cardHref: '/settings?category=modules' };
         const left = Math.max(0, Math.round(snap.budgets.total - snap.spending.monthTotal));
         return {
           replyText: `本月已支出 ${Math.round(snap.spending.monthTotal)} 元，总预算 ${Math.round(snap.budgets.total)} 元，还剩 ${left} 元。其中食 ${Math.round(snap.spending.byTag.食)} 元，行 ${Math.round(snap.spending.byTag.行)} 元。`,
@@ -657,6 +659,7 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
 
       // 2f. 食：记一顿饭
       if (/(吃了|喝了|刚吃|记餐|记录.*餐)/.test(utterance) && !/(差多少|热量够吗|缺口)/.test(utterance)) {
+        if (!snap.targets) return { replyText: '请先启用饮食模块。', route: 'life_rule', executedActions: [], cardHref: '/settings?category=modules' };
         const draft = estimateMeal(utterance, snap.recipes, localDate());
         await scopedDb.meal.create({
           data: {
@@ -686,6 +689,7 @@ export function createVoiceGateway(rawDb: PrismaClient, bridge?: HomeBridge, dem
 
       // 2g. 食：查蛋白质/热量缺口
       if (/(蛋白质|热量|卡路里|吃什么|缺口)/.test(utterance) && !isCrossLife) {
+        if (!snap.targets) return { replyText: '请先启用饮食模块。', route: 'life_rule', executedActions: [], cardHref: '/settings?category=modules' };
         const todayMeals = snap.meals.filter((m) => m.date === localDate());
         const kcal = todayMeals.reduce((s, m) => s + m.kcal, 0);
         const protein = todayMeals.reduce((s, m) => s + m.protein, 0);

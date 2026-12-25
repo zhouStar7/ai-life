@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
@@ -114,6 +115,7 @@ export function Field({ label, children, wide }: { label: string; children: Reac
 export function SpendCard({ tag, label, month }: { tag: SpendTag; label: string; month?: string }) {
   const { expenses } = useStore();
   const navigate = useNavigate();
+  if (!useModules().spending) return null;
   const amount = sumAmount(monthExpenses(expenses, tag, month));
   const params = new URLSearchParams({ tag });
   if (month) params.set('month', month);

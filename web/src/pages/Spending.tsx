@@ -1,3 +1,4 @@
+import { permitted, useModules } from '../modules';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -35,6 +36,7 @@ function isYmd(value: string | null): value is string {
 }
 
 export function SpendingPage() {
+  const m = useModules();
   const store = useStore();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -147,7 +149,7 @@ export function SpendingPage() {
     { id: 'save-food', text: '餐饮里外卖偏多，本周可以换成两顿自炊。', href: '/diet', action: '去饮食' },
     { id: 'save-trip', text: '北京差旅的酒店已经确认，出发前把行李勾完。', href: '/travel', action: '去出行' },
     ...(showFilter ? [{ id: 'save-filter', text: '净水器滤芯剩余 8%，更换前可以先比价。', href: '/home', action: '去家居' }] : []),
-  ];
+  ].filter(tip => permitted(m.mask, tip.href));
 
   const periodNoun = granularity === 'week' ? '本周' : granularity === 'month' ? '本月' : '本年';
   const compareLabel = granularity === 'week' ? '环比上周' : granularity === 'month' ? '环比上月' : '同比上年';
@@ -374,7 +376,7 @@ export function SpendingPage() {
         <ExpenseLedger key={ledgerParams.toString()} query={ledgerParams.toString()} from={range.start} to={range.end} tag={tag} onAdd={() => setAdding(true)} />
       </article>
 
-      <article className="card">
+      {tips.length > 0 && <article className="card">
         <h2>省钱建议</h2>
         {tips.map((tip) => {
           const done = store.adoptedTips.includes(tip.id);
@@ -390,7 +392,7 @@ export function SpendingPage() {
             </div>
           );
         })}
-      </article>
+      </article>}
 
       {adding ? (
         <ExpenseModal

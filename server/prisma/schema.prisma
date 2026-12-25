@@ -75,6 +75,7 @@ model Arrangement {
 }
 
 model MemberState {
+  moduleMask      Int     @default(31)
   memberId        String  @id
   suggestionIndex Int     @default(0)
   outfitAdopted   Boolean @default(false)

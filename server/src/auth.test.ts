@@ -80,6 +80,27 @@ test('one owner wins first registration and accounts remain isolated', async (t)
   assert.equal((await app.request('/api/weather/check', json({ city: '三亚' }, cookie))).status, 403);
   assert.equal((await app.request('/api/model/check', json({ capability: 'image_gen' }, cookie))).status, 403);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie, 'x-account-session': session.cacheSession } })).status, 401);
+  const preferences = async (cookie: string) => (await (await app.request('/api/modules', { headers: { cookie } })).json()).mask;
+  assert.equal(await preferences(ownerCookie), 31);
+  const setMask = (mask: unknown) => app.request('/api/modules', { ...json({ mask, memberId: 'local' }, cookie), method:'PUT' });
+  for (const invalid of [-1, 32, 0.5, '1', null]) assert.equal((await setMask(invalid)).status, 400);
+  for (let mask = 0; mask <= 31; mask++) {
+    assert.equal((await setMask(mask)).status, 200);
+    assert.equal(await preferences(cookie), mask);
+    const snapshot = await (await app.request('/api/snapshot', { headers: { cookie } })).json();
+    assert.equal(snapshot.moduleMask, mask);
+    assert.equal('targets' in snapshot, Boolean(mask & 2));
+    assert.equal('budgets' in snapshot, Boolean(mask & 16));
+    assert.equal(await preferences(ownerCookie), 31);
+  }
+  // A disabled module must not require even a readable singleton row.
+  await setMask(0);
+  await db.nutritionTarget.delete({ where: { memberId: secondary.id } });
+  await db.budget.delete({ where: { memberId: secondary.id } });
+  assert.equal((await app.request('/api/snapshot', { headers: { cookie } })).status, 200);
+  assert.equal((await app.request('/api/update', json({version:'a'.repeat(40)},cookie))).status,403);
+  assert.equal((await app.request('/api/update', json({version:'a'.repeat(40)},ownerCookie))).status,403);
+  assert.equal((await createApp(db,{demo:true}).request('/api/update',json({}))).status,403);
   assert.equal((await app.request('/api/auth/logout', { method: 'POST', headers: { cookie } })).status, 200);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie } })).status, 401);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie: ownerCookie } })).status, 200);

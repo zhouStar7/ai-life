@@ -15,33 +15,38 @@ import type { MealFoodItem, RecipeIngredient } from '../../shared/diet.js';
 
 export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpendingMonth(localDate(), process.env.AI_LIFE_MODE === 'demo')) {
   const owner = { memberId: currentMemberId() };
-  const [calendarEntries, items, outfits, outfitPlans, wearLogs, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, state, profile, packingTemplates] = await Promise.all([
-    db.calendarEntry.findMany({ where: owner, select: { date: true, occasion: true, note: true } }),
-    db.wardrobeItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }),
-    db.outfit.findMany({ where: owner, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
-    listPlans(db),
-    listWearLogs(db),
-    db.meal.findMany({ where: owner }),
-    db.recipe.findMany({ where: owner }),
-    db.mealPlan.findMany({ where: owner, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }),
-    db.pantryItem.findMany({ where: owner, orderBy: { updatedAt: 'desc' } }),
-    db.shoppingItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }),
-    db.nutritionTarget.findUniqueOrThrow({ where: owner }),
-    db.device.findMany(),
-    db.homeArea.findMany({ orderBy: { sortOrder: 'asc' } }),
-    db.homeEntityPreference.findMany(),
-    db.alert.findMany(),
-    db.trip.findMany({ where: owner }),
-    db.expense.findMany({ where: owner, orderBy: { date: 'desc' } }),
-    db.budget.findUniqueOrThrow({ where: owner }),
+  const state = await db.memberState.findUniqueOrThrow({ where: owner });
+  const wardrobeEnabled = Boolean(state.moduleMask & 1);
+  const diet = Boolean(state.moduleMask & 2);
+  const home = Boolean(state.moduleMask & 4);
+  const travel = Boolean(state.moduleMask & 8);
+  const spending = Boolean(state.moduleMask & 16);
+  const [calendarEntries, items, outfits, outfitPlans, wearLogs, meals, recipes, mealPlans, pantryItems, shoppingItems, target, devices, homeAreas, homePreferences, alerts, trips, expenses, budget, notice, session, profile, packingTemplates] = await Promise.all([
+    wardrobeEnabled ? db.calendarEntry.findMany({ where: owner, select: { date: true, occasion: true, note: true } }) : [],
+    wardrobeEnabled ? db.wardrobeItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }) : [],
+    wardrobeEnabled ? db.outfit.findMany({ where: owner, orderBy: [{ date: 'desc' }, { id: 'desc' }] }) : [],
+    wardrobeEnabled ? listPlans(db) : [],
+    wardrobeEnabled ? listWearLogs(db) : [],
+    diet ? db.meal.findMany({ where: owner }) : [],
+    diet ? db.recipe.findMany({ where: owner }) : [],
+    diet ? db.mealPlan.findMany({ where: owner, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }] }) : [],
+    diet ? db.pantryItem.findMany({ where: owner, orderBy: { updatedAt: 'desc' } }) : [],
+    diet ? db.shoppingItem.findMany({ where: owner, orderBy: { createdAt: 'desc' } }) : [],
+    diet ? db.nutritionTarget.findUniqueOrThrow({ where: owner }) : null,
+    home ? db.device.findMany() : [],
+    home ? db.homeArea.findMany({ orderBy: { sortOrder: 'asc' } }) : [],
+    home ? db.homeEntityPreference.findMany() : [],
+    home ? db.alert.findMany() : [],
+    travel ? db.trip.findMany({ where: owner }) : [],
+    spending ? db.expense.findMany({ where: owner, orderBy: { date: 'desc' } }) : [],
+    spending ? db.budget.findUniqueOrThrow({ where: owner }) : null,
     db.notice.findUniqueOrThrow({ where: owner }),
     db.sessionState.findUniqueOrThrow({ where: { id: 'local' } }),
-    db.memberState.findUniqueOrThrow({ where: owner }),
     db.profile.findUniqueOrThrow({ where: { id: 'local' } }),
-    db.packingTemplate.findMany({ where: owner, orderBy: { name: 'asc' } }),
+    travel ? db.packingTemplate.findMany({ where: owner, orderBy: { name: 'asc' } }) : [],
   ]);
 
-  const liveHome = session.haConnected && Boolean(profile.haToken);
+  const liveHome = home && session.haConnected && Boolean(profile.haToken);
   const haConfigured = Boolean(profile.haToken);
   const sourceDevices = haConfigured
     ? devices.filter((device) => device.source === 'ha')
@@ -51,7 +56,7 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
   const visibleDevices = haConfigured
     ? homeEntities.filter(isVisiblePrimaryDevice)
     : homeEntities;
-  const sceneBook = readSceneBook(session.haScenes);
+  const sceneBook = readSceneBook(home ? session.haScenes : '{}');
 
   const wardrobe = items.map(({ memberId: _memberId, cover, originalCover, priceCents, ...item }) => ({
     ...item, standardized: cover.startsWith('media:wardrobe-cutout/'), cover: coverUrl(item.id, cover), originalCover: coverUrl(item.id, originalCover, true),
@@ -95,7 +100,8 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
       sourcePlanIds: readJson<string[]>(sourcePlanIds, []),
       createdAt: createdAt.toISOString(),
     })),
-    targets: { kcal: target.kcal, protein: target.protein, carb: target.carb, fat: target.fat },
+    moduleMask: state.moduleMask,
+    ...(target && { targets: { kcal: target.kcal, protein: target.protein, carb: target.carb, fat: target.fat } }),
     devices: visibleDevices.map((device) => ({
       id: device.id,
       name: device.name,
@@ -120,7 +126,7 @@ export async function readSnapshot(db: PrismaClient, selectedMonth = defaultSpen
       name: template.name,
       items: readJson<string[]>(template.items, []),
     })),
-    budgets: { total: centsToYuan(budget.totalCents), 衣: centsToYuan(budget.clothCents), 食: centsToYuan(budget.foodCents), 住: centsToYuan(budget.homeCents), 行: centsToYuan(budget.tripCents) },
+    ...(budget && { budgets: { total: centsToYuan(budget.totalCents), 衣: centsToYuan(budget.clothCents), 食: centsToYuan(budget.foodCents), 住: centsToYuan(budget.homeCents), 行: centsToYuan(budget.tripCents) } }),
     notices: { outfit: notice.outfit, budget: notice.budget, device: notice.device },
     suggestionIndex: state.suggestionIndex,
     weatherSettings: weatherSettings(profile),

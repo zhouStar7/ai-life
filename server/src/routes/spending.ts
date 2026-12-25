@@ -178,7 +178,7 @@ export function registerSpending(app: Hono, db: PrismaClient) {
     return c.json(spendingSettlement(rows, { granularity, anchorDate, tag }, (row) => row.amountCents));
   });
 
-  app.get('/api/budgets', async (c) => c.json((await readSnapshot(db)).budgets));
+  app.get('/api/budgets', async (c) => c.json((await readSnapshot(db)).budgets ?? null));
 
   app.put('/api/budgets', async (c) => {
     const body = await c.req.json();

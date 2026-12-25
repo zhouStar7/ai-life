@@ -196,6 +196,7 @@ export function registerTravel(app: Hono, db: PrismaClient) {
     const month = c.req.query('month');
     if (month !== undefined && !isMonth(month)) return c.json({ error: 'invalid' }, 400);
     const snapshot = await readSnapshot(db, month);
+    if (!snapshot.budgets) return c.json({ error: 'module_disabled' }, 409);
     const tripSpend = await db.expense.aggregate({ where: { tripId: trip.id, tag: '行' }, _sum: { amountCents: true } });
     return c.json({
       snapshot,

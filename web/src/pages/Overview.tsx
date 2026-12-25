@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { api } from '../api/client';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -16,6 +17,7 @@ import { Progress } from '../components/ui';
 import '../components/arrange-cat.css';
 
 export function OverviewPage({ onArrange }: { onArrange: () => void }) {
+  const m = useModules();
   const store = useStore();
   const { session } = useAuth();
   const navigate = useNavigate();
@@ -66,10 +68,11 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
   type Look = {date:string;occasion:string;title:string;weather:string;planned?:boolean;itemIds?:string[]};
   const [looks,setLooks] = useState<Look[]>([]);
   useEffect(()=>{
+    if (!m.wardrobe) return;
     let active = true;
     api<Look[]>('/api/wardrobe/home').then(data=>{ if(active) setLooks(data); }).catch(()=>{ if(active) setLooks([]); });
     return ()=>{active=false};
-  },[today,store.outfitPlans,store.source]);
+  },[m.wardrobe,today,store.outfitPlans,store.source]);
   const current = looks.find(row=>row.date===today);
   const tips = [
     ...(expiringPantry.length > 0 ? [{
@@ -120,7 +123,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
       done: store.adoptedTips.includes('prep') || !upcoming || upcoming.prepAdopted,
       action: async () => { if (upcoming && await store.selectTrip(upcoming.id)) navigate('/travel'); },
     },
-  ];
+  ].filter(tip => m[tip.icon] && (tip.id !== 'prep' || m.full));
 
   const budgetUrl = `/spending?month=${period}`;
 
@@ -133,7 +136,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
         </div>
         <time className="overview-date" dateTime={today}>{todayLabel()}</time>
       </header>
-      <section className="daily-hero" aria-labelledby="daily-heading">
+      {m.full && <section className="daily-hero" aria-labelledby="daily-heading">
         <div className="hero-copy">
           <h2 id="daily-heading">AI 生活安排</h2>
           <p>从今天穿什么，到下一趟出发。</p>
@@ -147,31 +150,31 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
           </button>)}
           <button className="btn-text" onClick={()=>navigate('/wardrobe#wear-photo')}><Icon name="camera"/> 拍照记穿搭</button>
         </div>}
-      </section>
+      </section>}
       <section className="grid-4 overview-modules" aria-label="生活概览">
-        <button type="button" className="card stat link-card life-wardrobe" onClick={() => navigate('/wardrobe')}>
+        {m.wardrobe && <button type="button" className="card stat link-card life-wardrobe" onClick={() => navigate('/wardrobe')}>
           <span className="module-top"><span className="module-icon"><Icon name="wardrobe" /></span><span>衣橱</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{store.items.length}<small>件单品</small></strong>
           <span>{todayPlans.length ? `今日有 ${todayPlans.length} 套穿搭计划` : current ? '有一套待采纳的穿搭' : '查看衣橱'}</span>
-        </button>
-        <button type="button" className="card stat link-card life-diet" onClick={() => navigate('/diet')}>
+        </button>}
+        {m.diet && <button type="button" className="card stat link-card life-diet" onClick={() => navigate('/diet')}>
           <span className="module-top"><span className="module-icon"><Icon name="diet" /></span><span>饮食</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{kcal}<small>kcal</small></strong>
           <span>{store.targets.kcal > 0 ? `目标 ${store.targets.kcal}` : '还没设目标'}</span>
-        </button>
-        <button type="button" className="card stat link-card life-home" onClick={() => navigate('/home')}>
+        </button>}
+        {m.home && <button type="button" className="card stat link-card life-home" onClick={() => navigate('/home')}>
           <span className="module-top"><span className="module-icon"><Icon name="home" /></span><span>家居</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{online}<small>台在线</small></strong>
           <span className={abnormal > 0 ? 'module-warning' : undefined}>{homeSummaryLine}</span>
-        </button>
-        <button type="button" className="card stat link-card life-travel" onClick={() => navigate('/travel')}>
+        </button>}
+        {m.travel && <button type="button" className="card stat link-card life-travel" onClick={() => navigate('/travel')}>
           <span className="module-top"><span className="module-icon"><Icon name="travel" /></span><span>出行</span><span className="module-arrow" aria-hidden="true">→</span></span>
           <strong>{upcoming?.title ?? '无行程'}</strong>
           <span>{upcoming?.dateLabel ?? '可以新建一趟'}</span>
-        </button>
+        </button>}
       </section>
 
-      {pinnedQuickDevices.length > 0 ? (
+      {m.home && pinnedQuickDevices.length > 0 ? (
         <section className="card" style={{ marginBottom: 14, padding: '12px 16px' }} aria-label="常用家居快捷控制">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 13 }}>常用家居快捷开关</strong>
@@ -192,7 +195,7 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
       ) : null}
 
       <div className="grid-2 overview-detail">
-        <article className="card daily-tips">
+        {tips.length > 0 && <article className="card daily-tips">
           <header className="overview-section-head"><h2>AI 建议</h2></header>
           {tips.map((tip) => (
             <div className="alert" key={tip.id}>
@@ -204,8 +207,8 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
               <button type="button" className="btn small" disabled={tip.done} onClick={tip.action}>{tip.id === 'outfit' ? (tip.done ? '已加入计划' : '加入今日计划') : tip.done ? '已采纳' : '采纳'}</button>
             </div>
           ))}
-        </article>
-        <article className="card overview-budget">
+        </article>}
+        {m.spending && <article className="card overview-budget">
           <header className="overview-section-head"><h2>生活账本</h2><input type="month" aria-label="选择账本月份" value={period} onChange={(event) => { if (isMonth(event.target.value)) setSelectedMonth(event.target.value); }} /></header>
           <p className="budget-label muted">{period === today.slice(0, 7) ? '本月' : `${period.replace('-', ' 年 ')} 月`}累计支出</p>
           <p className="stat"><strong>{yuan(total)}</strong></p>
@@ -223,15 +226,15 @@ export function OverviewPage({ onArrange }: { onArrange: () => void }) {
             })}
           </div>
           <button type="button" className="btn-text" onClick={() => navigate(budgetUrl)}>查看完整账本 <span aria-hidden="true">→</span></button>
-        </article>
+        </article>}
       </div>
-      <button type="button" className="arrange-cat" aria-haspopup="dialog" onClick={onArrange}>
+      {m.full && <button type="button" className="arrange-cat" aria-haspopup="dialog" onClick={onArrange}>
         <span className="arrange-cat-art" aria-hidden="true">
           <span className="arrange-cat-portrait" />
           <span className="arrange-cat-question">?</span>
         </span>
         <span className="arrange-cat-label">今天安排</span>
-      </button>
+      </button>}
     </div>
   );
 }

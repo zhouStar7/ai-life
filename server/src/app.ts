@@ -1,3 +1,4 @@
+import { registerUpdate } from './routes/update.js';
 import { registerWishlist } from "./routes/wishlist.js";
 import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
@@ -5,7 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { accountOwnerId, isAccountOwner, PasswordBusyError, sessionFromRequest } from './auth.js';
 import { mutations } from './mutations.js';
-import { contextualDb, requestContext } from './requestContext.js';
+import { currentMemberId, contextualDb, requestContext } from './requestContext.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAgent } from './routes/agent.js';
 import { registerDiet } from './routes/diet.js';
@@ -47,7 +48,7 @@ function ownerOnly(method: string, path: string) {
     || (method === 'GET' && (path === '/api/home/catalog' || path === '/api/voice/config'))
     || (method === 'PATCH' && /^\/api\/home\/preferences\/[^/]+$/.test(path))
     || (method === 'POST' && (
-      path === '/api/model/check' || path === '/api/weather/check'
+      path === '/api/update' || path === '/api/model/check' || path === '/api/weather/check'
       || path === '/api/devices/bind-sample'
       || /^\/api\/home\/scenes\/[^/]+$/.test(path)
       || path === '/api/home/layouts'
@@ -111,7 +112,18 @@ export function createApp(rawDb: PrismaClient, options: { auth?: boolean; demo?:
     }
     return requestContext.run({ memberId }, next);
   });
+  registerUpdate(app, options.auth === true && !options.demo);
   app.use('/api/*', mutations(rawDb));
+  app.get('/api/modules', async c => {
+    const state = await db.memberState.findUniqueOrThrow({ where: { memberId: currentMemberId() } });
+    return c.json({ mask: state.moduleMask });
+  });
+  app.put('/api/modules', async c => {
+    const body = await c.req.json().catch(() => null);
+    if (!Number.isInteger(body?.mask) || body.mask < 0 || body.mask > 31) return c.json({ error: 'invalid' }, 400);
+    const state = await db.memberState.update({ where: { memberId: currentMemberId() }, data: { moduleMask: body.mask } });
+    return c.json({ mask: state.moduleMask });
+  });
   registerAuth(app, rawDb, options.auth === true);
   registerSnapshot(app, db);
   registerCalendar(app, db);

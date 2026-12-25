@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { api } from '../api/client';
 import { useState } from 'react';
 import { useLocalDate } from '../localDate';
@@ -10,6 +11,7 @@ import { Empty, Field, Modal, Progress, SpendCard } from '../components/ui';
 import { Select } from '../components/Select';
 
 export function TravelPage() {
+  const m = useModules();
   const store = useStore();
   const [creating, setCreating] = useState(false);
   const [pasting, setPasting] = useState(false);
@@ -30,7 +32,7 @@ export function TravelPage() {
       <header className="page-head">
         <h1 className="display" style={{ fontSize: 32 }}>出行</h1>
         <div className="row-actions">
-          <label>支出月份 <input type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} /></label>
+          {m.spending && <label>支出月份 <input type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} /></label>}
           <button type="button" className="btn-ghost" onClick={() => setPasting(true)}>粘贴行程</button>
           <button type="button" className="btn" data-testid="new-trip" onClick={() => setCreating(true)}>新建行程</button>
         </div>
@@ -62,7 +64,7 @@ export function TravelPage() {
                 </div>
                 <button type="button" className="btn-text" onClick={() => store.removeTrip(trip.id)}>删除行程</button>
               </div>
-              <TravelLooks key={trip.id} trip={trip} />
+              {m.wardrobe && <TravelLooks key={trip.id} trip={trip} />}
               <div className="travel-columns">
                 <section>
                   <h3 className="section-title">时间线</h3>
@@ -94,7 +96,7 @@ export function TravelPage() {
             </article>
           </section>
           <aside className="stack">
-            <article className="card suggestion">
+            {m.full && <article className="card suggestion">
               <h2>出行准备包</h2>
               {(activeAppliances.length > 0 || openOpenings.length > 0 || unlockedLocks.length > 0) ? (
                 <div className="note" style={{ marginBottom: 10 }}>
@@ -145,7 +147,7 @@ export function TravelPage() {
                   <p>本趟票务食宿 {yuan(chain.budget.trip)} · {chain.budget.month} 出行 {yuan(chain.budget.spent)} / {yuan(chain.budget.budget)}</p>
                 </div>
               ) : null}
-            </article>
+            </article>}
             <article className="card">
               <h2>行李清单</h2>
               <p className="muted">{done}/{trip.packing.length} 已勾选</p>
@@ -155,7 +157,7 @@ export function TravelPage() {
               ))}
               <PackingTools trip={trip} />
             </article>
-            <TripSpend trip={trip} month={month} />
+            {m.spending && <TripSpend trip={trip} month={month} />}
           </aside>
         </div>
       )}

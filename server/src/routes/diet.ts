@@ -295,6 +295,7 @@ export function registerDiet(app: Hono, db: PrismaClient) {
 
   app.get('/api/diet/suggestion', async (c) => {
     const snap = await readSnapshot(db);
+    if (!snap.targets) return c.json({ error: 'module_disabled' }, 409);
     const date = mealDate(c.req.query('date'));
     const recipe = pickRecipe(snap.recipes, snap.meals.filter((meal) => meal.date === date), snap.targets);
     return c.json({ recipe });

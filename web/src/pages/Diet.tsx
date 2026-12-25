@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { Select } from '../components/ui/select';
 import { DatePicker } from '../components/ui/date-picker';
 import { MealCalendar } from '../components/diet/MealCalendar';
@@ -25,6 +26,7 @@ const TABS: DietTab[] = ['today', 'plan', 'recipes', 'pantry', 'shopping'];
 const EMPTY: Omit<Meal, 'id'> = { slot: '午餐', name: '', time: '12:30', date: '', kcal: 0, protein: 0, carb: 0, fat: 0 };
 
 export function DietPage() {
+  const m = useModules();
   const store = useStore();
   const today = useLocalDate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -389,12 +391,12 @@ export function DietPage() {
             </article>
 
             <SpendCard tag="食" label="本月饮食支出" />
-            <article className="card">
+            {m.spending && <article className="card">
               <div className="diet-section-head" style={{ marginBottom: 0 }}>
                 <span className="muted" style={{ fontSize: 13 }}>周 / 月 / 年度餐饮支出与分类分析统一在支出模块管理</span>
                 <Link className="btn-text small" to="/spending?tag=食">去支出模块查看 →</Link>
               </div>
-            </article>
+            </article>}
           </aside>
         </div>
       )}
@@ -429,7 +431,7 @@ export function DietPage() {
       {activeTab === 'shopping' && (
         <ShoppingPanel
           today={today}
-          onQuickLogExpense={(items) => setGroceryExpenseItems(items)}
+          onQuickLogExpense={m.spending ? (items) => setGroceryExpenseItems(items) : undefined}
           onOpenPlan={() => setTab('plan')}
         />
       )}
@@ -456,7 +458,7 @@ export function DietPage() {
         />
       )}
       {importOpen ? <RecipeImportModal onClose={() => setImportOpen(false)} /> : null}
-      {groceryExpenseItems ? (
+      {m.spending && groceryExpenseItems ? (
         <GroceryExpenseModal
           items={groceryExpenseItems}
           today={today}
@@ -511,6 +513,7 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
   const editing = typeof initial === 'object' && 'id' in initial ? initial : null;
   const [draft, setDraft] = useState<Omit<Meal, 'id'>>(editing ?? (initial === 'new' ? EMPTY : initial));
   const [portions, setPortions] = useState(1);
+  const {spending} = useModules();
   const [logExpense, setLogExpense] = useState(false);
   const [expAmount, setExpAmount] = useState('');
   const [expMerchant, setExpMerchant] = useState('');
@@ -520,7 +523,7 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
   async function save() {
     if (!draft.name.trim()) return;
     const parsedAmount = Number(expAmount);
-    const expense = !editing && logExpense && Number.isFinite(parsedAmount) && parsedAmount > 0
+    const expense = spending && !editing && logExpense && Number.isFinite(parsedAmount) && parsedAmount > 0
       ? {
           amount: parsedAmount,
           merchant: expMerchant.trim() || draft.name.trim(),
@@ -569,7 +572,7 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
           <Field label="碳水"><input type="number" min={0} value={nutrition.carb} onChange={(event) => setDraft({ ...draft, carb: Number(event.target.value) / portions })} /></Field>
           <Field label="脂肪"><input type="number" min={0} value={nutrition.fat} onChange={(event) => setDraft({ ...draft, fat: Number(event.target.value) / portions })} /></Field>
         </div>
-        {!editing && (
+        {spending && !editing && (
           <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 12, background: 'var(--bg-inner)' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
               <input type="checkbox" checked={logExpense} onChange={(e) => setLogExpense(e.target.checked)} />
