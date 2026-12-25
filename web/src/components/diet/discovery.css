@@ -1,0 +1,18 @@
+.catalog-tabs,.catalog-filters,.kitchen-actions,.cook-view .chips {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.catalog-filters select,.cook-view select {width:auto;min-height:40px;padding:6px 10px;border-radius:10px;color:inherit;background:var(--bg-card);border:1px solid var(--border-subtle)}
+.catalog-dish.card {display:grid;grid-template-columns:54px minmax(0,1fr);align-content:start;text-align:left;gap:7px 14px;color:inherit;font-size:13px;cursor:pointer}
+.catalog-dish strong {font-size:18px;overflow-wrap:anywhere}
+.catalog-dish img,.catalog-dish .dish-icon {grid-row:1 / span 3;width:54px;height:64px;border-radius:14px;object-fit:cover;display:grid;place-items:center;background:#e6efe5;color:#316149;font-size:24px;font-weight:600}
+.catalog-dish .chips {grid-column:1/-1;flex-wrap:wrap}
+.catalog-dish:hover {border-color:#609781}
+.cook-view p {font-size:clamp(22px,4vw,30px);line-height:1.6;margin:0;overflow-wrap:anywhere}
+.cook-view strong {font-size:24px;font-variant-numeric:tabular-nums}
+.cook-view details {font-size:17px;line-height:1.8}
+.cook-view input[type=checkbox] {width:auto}
+.cook-view button {min-height:44px}
+@media(max-width:540px){.catalog-tabs button,.catalog-filters select {padding:7px 9px;font-size:13px}.catalog-filters select{flex:1 1 28%;min-width:0}.catalog-dish.card{padding:15px}}
+.recipe-detail .recipe-ingredient-name {flex-wrap:wrap;overflow-wrap:anywhere}
+.recipe-detail .recipe-ingredient-name small {color:var(--text-sub)}
+.recipe-detail .recipe-ingredient-amount {overflow-wrap:anywhere;max-width:45%}
+.recipe-library input[aria-label="搜索内置食谱"] {padding:11px 14px;border-radius:12px;width:100%;background:var(--bg-inner);border:1px solid var(--border-subtle);color:var(--text-main)}
+.recipe-import-thumb {display:block;width:64px;height:72px;object-fit:contain;background:var(--bg-inner);border-radius:8px}

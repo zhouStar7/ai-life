@@ -1,4 +1,7 @@
-import { useMemo } from 'react';
+import { Cooking } from './Cooking';
+import { shortages } from './shortages';
+import { localDate } from '../../localDate';
+import { useState } from 'react';
 import { normalizeIngredientName } from '../../../../shared/diet';
 import { useStore } from '../../store';
 import type { Recipe } from '../../types';
@@ -6,14 +9,14 @@ import { Modal } from '../ui';
 import { RECIPE_PLATFORM_LABELS, slotToneClass } from './dietUi';
 
 export function RecipeDetailModal({
-  recipe,
+  recipe, date=localDate(),
   onPlan,
   onEat,
   onEdit,
   onDelete,
   onClose,
 }: {
-  recipe: Recipe;
+  recipe: Recipe; date?:string;
   onPlan?: () => void;
   onEat?: () => void;
   onEdit?: () => void;
@@ -21,25 +24,17 @@ export function RecipeDetailModal({
   onClose: () => void;
 }) {
   const store = useStore();
-  const ingredients = useMemo(() => recipe.ingredients ?? [], [recipe.ingredients]);
+  const ingredients = recipe.ingredients ?? [];
   const steps = recipe.steps ?? [];
   const servings = Math.max(recipe.servings ?? 1, 0.5);
   const perServingKcal = Math.round(recipe.kcal / servings);
 
-  const availablePantryNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const item of store.pantryItems) {
-      if (item.stockStatus !== 'out') {
-        names.add(item.normalizedName || normalizeIngredientName(item.name));
-      }
-    }
-    return names;
-  }, [store.pantryItems]);
-
-  const matchedCount = useMemo(
-    () => ingredients.filter((ing) => availablePantryNames.has(normalizeIngredientName(ing.name))).length,
-    [ingredients, availablePantryNames],
-  );
+  const [cooking,setCooking]=useState(false);
+  const diff=shortages(recipe,store.pantryItems);
+  const matchedCount=diff.filter(item=>item.status==='in_stock').length;
+  const system=recipe.id.startsWith('builtin-');
+  const people=Math.min(6,Math.max(1,Math.round(servings)));
+  if(cooking)return <Cooking recipe={recipe} date={date} onClose={onClose}/>;
 
   return (
     <div className="diet-recipe-sheet">
@@ -73,7 +68,7 @@ export function RecipeDetailModal({
             {ingredients.length > 0 && (
               <span>
                 食材 {ingredients.length} 项
-                {store.pantryItems.length > 0 ? `（家有 ${matchedCount} 项）` : ''}
+                {store.pantryItems.length > 0 ? `（齐全 ${matchedCount} 项）` : ''}
               </span>
             )}
             {steps.length > 0 && <span>共 {steps.length} 步</span>}
@@ -87,25 +82,33 @@ export function RecipeDetailModal({
             </div>
           )}
 
+          <div className="chips kitchen-actions">
+            {!!steps.length&&<button className="btn" onClick={()=>setCooking(true)}>开始做菜</button>}
+            {diff.some(i=>i.status!=='in_stock')&&<button className="btn-ghost" disabled={store.saving} onClick={()=>void store.kitchen(recipe.id,'shop',date,people)}>缺料加入采购</button>}
+            {system&&<>
+              <button className="btn-ghost" disabled={store.saving} onClick={()=>void store.kitchen(recipe.id,'save',date,people)}>收藏到我的食谱</button>
+              <button className="btn-ghost" disabled={store.saving} onClick={()=>void store.kitchen(recipe.id,'plan',date,people)}>收藏并排进餐单 · {date}</button>
+            </>}
+          </div>
           <div className="recipe-macro-grid">
             <div className="recipe-macro-cell is-primary">
-              <span>总热量</span>
-              <strong>{recipe.kcal}</strong>
+              <span>每份热量</span>
+              <strong>{perServingKcal}</strong>
               <small>kcal</small>
             </div>
             <div className="recipe-macro-cell">
               <span>蛋白质</span>
-              <strong>{recipe.protein}</strong>
+              <strong>{Math.round(recipe.protein/servings*10)/10}</strong>
               <small>g</small>
             </div>
             <div className="recipe-macro-cell">
               <span>碳水</span>
-              <strong>{recipe.carb}</strong>
+              <strong>{Math.round(recipe.carb/servings*10)/10}</strong>
               <small>g</small>
             </div>
             <div className="recipe-macro-cell">
               <span>脂肪</span>
-              <strong>{recipe.fat}</strong>
+              <strong>{Math.round(recipe.fat/servings*10)/10}</strong>
               <small>g</small>
             </div>
           </div>
@@ -115,7 +118,7 @@ export function RecipeDetailModal({
               <h3>所需食材（基准 {servings} 份）</h3>
               {ingredients.length > 0 && store.pantryItems.length > 0 && (
                 <span className={`meal-badge ${matchedCount === ingredients.length ? 'success' : ''}`}>
-                  家有 {matchedCount}/{ingredients.length}
+                  齐全 {matchedCount}/{diff.length}
                 </span>
               )}
             </div>
@@ -124,13 +127,15 @@ export function RecipeDetailModal({
             ) : (
               <ul className="recipe-ingredient-list">
                 {ingredients.map((ing, idx) => {
-                  const hasInPantry = availablePantryNames.has(normalizeIngredientName(ing.name));
+                  const gap=diff.find(item=>item.normalizedName===normalizeIngredientName(ing.name));
+                  const hasInPantry=gap?.status==='in_stock';
                   const amount = ing.quantity != null ? `${ing.quantity}${ing.unit}` : (ing.note || '适量');
                   return (
                     <li className={`recipe-ingredient-row ${hasInPantry ? 'in-pantry' : ''}`} key={`${ing.name}-${idx}`}>
                       <span className="recipe-ingredient-name">
                         {ing.name}
-                        {hasInPantry && <span className="pantry-hit-dot">家有</span>}
+                        <small> · {hasInPantry?'齐全':gap?.status==='need_confirm'?'待确认':'缺 '+(gap?.rawAmount||'适量')}</small>
+                        {gap?.pantrySummary&&<small style={{display:'block'}}>{gap.pantrySummary}</small>}
                       </span>
                       <span className="recipe-ingredient-amount">{amount}</span>
                     </li>

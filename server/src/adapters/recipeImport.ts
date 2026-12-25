@@ -139,6 +139,9 @@ async function resolvePublic(rawUrl: string, { lookupFn = defaultLookup, allowHo
   } catch {
     throw new BlockedUrlError('链接格式无效');
   }
+  if (/(^|\.)(xiachufang\.com|meishichina\.com|lxjchina\.com)\.?$/i.test(parsed.hostname)) {
+    throw new BlockedUrlError('该平台不支持直接读取，请使用有权使用的截图或文字');
+  }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new BlockedUrlError('仅支持 http 或 https 公开链接');
   }
@@ -724,7 +727,7 @@ export async function previewRecipeImport(
     try {
       const promptText = [
         draft.sourceUrl ? `来源链接：${draft.sourceUrl}` : '',
-        collectedText ? `以下是菜谱相关文本：\n${collectedText.slice(0, 5000)}` : '请根据图片中的菜谱内容提取结构化食材、步骤和大致热量。',
+        collectedText ? `以下是菜谱相关文本：\n${collectedText.slice(0, 5000)}` : '按顺序合并同一道菜的所有截图，去除重叠内容，提取菜名、食材用量、步骤和营养估算。',
       ].filter(Boolean).join('\n\n');
 
       const userContent = images.length > 0

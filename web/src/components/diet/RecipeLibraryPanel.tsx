@@ -1,5 +1,6 @@
+import { Discovery } from './Discovery';
 import { useMemo, useState } from 'react';
-import { normalizeIngredientName } from '../../../../shared/diet';
+import { shortages } from './shortages';
 import { useStore } from '../../store';
 import { MEAL_SLOTS, type MealSlot, type Recipe } from '../../types';
 import { Empty, Field, Modal } from '../ui';
@@ -21,6 +22,7 @@ export function RecipeLibraryPanel({
   onOpenPlan?: () => void;
 }) {
   const store = useStore();
+  const [section,setSection]=useState('我的食谱');
   const [query, setQuery] = useState(initialQuery);
   const [slotFilter, setSlotFilter] = useState<'全部' | MealSlot>('全部');
   const [onlyMakeable, setOnlyMakeable] = useState(false);
@@ -29,23 +31,14 @@ export function RecipeLibraryPanel({
   const [editing, setEditing] = useState<Recipe | 'new' | null>(null);
   const [planningRecipe, setPlanningRecipe] = useState<Recipe | null>(null);
 
-  const availablePantryNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const item of store.pantryItems) {
-      if (item.stockStatus !== 'out') names.add(item.normalizedName || normalizeIngredientName(item.name));
-    }
-    return names;
-  }, [store.pantryItems]);
-
   const pantryMatchMap = useMemo(() => {
     const map = new Map<string, { matched: number; total: number }>();
     for (const recipe of store.recipes) {
-      const ings = recipe.ingredients ?? [];
-      const matched = ings.filter((i) => availablePantryNames.has(normalizeIngredientName(i.name))).length;
-      map.set(recipe.id, { matched, total: ings.length });
+      const diff = shortages(recipe, store.pantryItems);
+      map.set(recipe.id, { matched: diff.filter(i => i.status === 'in_stock').length, total: diff.length });
     }
     return map;
-  }, [store.recipes, availablePantryNames]);
+  }, [store.recipes, store.pantryItems]);
 
   const slotCounts = useMemo(() => {
     const counts: Record<string, number> = { 全部: store.recipes.length };
@@ -96,21 +89,26 @@ export function RecipeLibraryPanel({
 
   return (
     <div className="stack recipe-library">
+      <div className="chips catalog-tabs">
+        {['我的食谱','发现食谱','今天吃什么'].map(label=><button key={label} aria-pressed={section===label} className={section===label?'btn':'btn-ghost'} onClick={()=>setSection(label)}>{label}</button>)}
+        {section!=='我的食谱'&&<button className="btn-text" onClick={onOpenImport}>导入食谱</button>}
+      </div>
+      {section!=='我的食谱'?<Discovery key={section} today={section==='今天吃什么'} date={selectedDate}/>:<>
       <article className="card recipe-toolbar-card">
         <div className="diet-section-head">
           <div>
             <div className="plan-hero-title-row">
-              <h2>我的餐谱</h2>
+              <h2>我的食谱</h2>
               <span className="plan-range-pill">共 {store.recipes.length} 道</span>
             </div>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-              沉淀常做与想做的菜谱；按餐次或家中食材快速挑菜，一键排进每日餐单。
+              按餐次或家中食材挑菜，排进每日餐单。
             </p>
           </div>
           <div className="chips">
             {onOpenImport && (
               <button type="button" className="btn" data-testid="import-recipe-btn" onClick={onOpenImport}>
-                导入菜谱
+                导入食谱
               </button>
             )}
             <button type="button" className="btn-ghost" data-testid="add-recipe" onClick={() => setEditing('new')}>
@@ -210,7 +208,7 @@ export function RecipeLibraryPanel({
                   </button>
                 )}
                 {onOpenImport && (
-                  <button type="button" className="btn small" onClick={onOpenImport}>导入菜谱</button>
+                  <button type="button" className="btn small" onClick={onOpenImport}>导入食谱</button>
                 )}
                 <button type="button" className="btn-ghost small" onClick={() => setEditing('new')}>新建餐谱</button>
               </div>
@@ -328,9 +326,10 @@ export function RecipeLibraryPanel({
         </div>
       )}
 
+      </>}
       {activeViewing && (
         <RecipeDetailModal
-          recipe={activeViewing}
+          recipe={activeViewing} date={selectedDate}
           onPlan={() => {
             const target = activeViewing;
             setViewing(null);

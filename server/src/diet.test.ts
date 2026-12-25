@@ -186,3 +186,42 @@ test('shortcut authorization is revocable and confirmation commits exactly one m
   assert.equal(await db.meal.count({ where: { name: '快捷番茄面' } }), 1);
   assert.deepEqual(await (await enabled.request(path, init)).json(), { id: draft.id, status: 'saved' });
 });
+
+test('offline catalog, isolated stock, shopping retry and atomic cooking', async () => {
+  const catalog = (await json('/api/recipes/discover?q='+encodeURIComponent('番茄 鸡蛋'))).body;
+  assert.ok(catalog.total > 0);
+  const dish = catalog.items.find((d: {name:string}) => d.name === '番茄炒蛋');
+  assert.ok(dish);
+  const initial = await db.recipe.count();
+  const globalBefore = (await json('/api/search?q='+encodeURIComponent('番茄'))).body;
+  assert.ok(globalBefore.length <= 6);
+  assert.equal((await json('/api/recipes/'+dish.id, {method:'PATCH',body:JSON.stringify({name:'不能修改系统食谱'})})).status,404);
+  assert.equal((await json('/api/recipes/'+dish.id, {method:'DELETE'})).status,404);
+  const date = localDate();
+  const post = (action:string, servings=1, deduct=false) => json('/api/recipes/'+dish.id+'/kitchen',{
+    method:'POST',body:JSON.stringify({action,date,servings,deduct}),
+  });
+  await db.pantryItem.createMany({data:['local','foreign'].map(memberId=>({
+    memberId,id:'test-'+memberId,name:'鸡蛋',normalizedName:'鸡蛋',quantity:2,unit:'个',expiresAt:date,
+  }))});
+  const today = (await json('/api/recipes/discover?today=1')).body;
+  assert.ok(today.items[0].urgent > 0);
+  assert.equal((await post('shop')).status,200);
+  assert.equal((await post('shop')).status,200);
+  const eggs=await db.shoppingItem.findMany({where:{normalizedName:'鸡蛋',memberId:'local'}});
+  assert.equal(eggs.length,1);
+  assert.equal(eggs[0].quantity,1);
+  assert.equal((await post('finish',7)).status,400);
+  assert.equal((await post('finish',1,false)).status,200);
+  assert.equal((await db.pantryItem.findUniqueOrThrow({where:{id:'test-local'}})).quantity,2);
+  assert.equal((await post('finish',2,true)).status,200);
+  assert.equal((await db.pantryItem.findUniqueOrThrow({where:{id:'test-local'}})).quantity,0);
+  assert.equal((await db.pantryItem.findUniqueOrThrow({where:{id:'test-foreign'}})).quantity,2);
+  assert.equal(await db.meal.count({where:{name:dish.name,kcal:dish.kcal*2,date}}),1);
+  assert.equal(await db.recipe.count(),initial);
+  assert.deepEqual((await json('/api/search?q='+encodeURIComponent('番茄'))).body,globalBefore);
+  assert.equal((await post('save')).status,200);
+  assert.equal((await post('plan')).status,200);
+  assert.equal(await db.recipe.count(),initial+1);
+  assert.ok(await db.mealPlan.findFirst({where:{title:dish.name,date}}));
+});
