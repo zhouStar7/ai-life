@@ -1,6 +1,7 @@
 import { wardrobePatch } from './wardrobePatch';
 import type { WeatherDraft, WeatherReport, WeatherSettings } from '../../shared/weather';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useModules } from './modules';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { api, ApiError, errorDetail, mutationKey } from './api/client';
 import { loadSnapshot, saveSnapshot } from './api/snapshot';
@@ -251,6 +252,7 @@ interface StoreValue {
 }
 
 type RemoteSnapshot = {
+  moduleMask: number;
   calendarEntries?: CalendarEntry[];
   items: WardrobeItem[];
   outfits: Outfit[];
@@ -262,12 +264,12 @@ type RemoteSnapshot = {
   mealPlans?: MealPlan[];
   pantryItems?: PantryItem[];
   shoppingItems?: ShoppingItem[];
-  targets: NutritionTarget;
+  targets?: NutritionTarget;
   devices: Device[];
   alerts: HomeAlert[];
   trips: Trip[];
   expenses: Expense[];
-  budgets: Budgets;
+  budgets?: Budgets;
   notices: NoticePrefs;
   suggestionIndex: number;
   weatherOn: boolean;
@@ -322,6 +324,16 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
   demoMode?: boolean;
   reconnectSession?: () => Promise<boolean>;
 }) {
+  const {mask, home: homeEnabled, wardrobe: wardrobeEnabled} = useModules();
+  // A → B → A must invalidate callbacks from the first A as well.
+  const generation = useMemo(() => ({ mask }), [mask]);
+  const currentGeneration = useRef(generation);
+  const issued = useRef(0);
+  const applied = useRef(0);
+  const [loaded, setLoaded] = useState<typeof generation>();
+  useLayoutEffect(() => {
+    currentGeneration.current = generation;
+  }, [generation]);
   const today = useLocalDate();
   const [items, setItems] = useState<WardrobeItem[]>(() => demoMode ? SEED_ITEMS.map(item => ({ ...item, legacyWears: item.wears, wears: 0 })) : []);
   const [archivedItems, setArchivedItems] = useState<WardrobeItem[]>([]);
@@ -393,12 +405,12 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setMealPlans(snapshot.mealPlans ?? []);
     setPantryItems(snapshot.pantryItems ?? []);
     setShoppingItems(snapshot.shoppingItems ?? []);
-    setTargetsState(snapshot.targets);
+    if (snapshot.targets) setTargetsState(snapshot.targets);
     setDevices(snapshot.devices);
     setAlerts(snapshot.alerts);
     setTrips(snapshot.trips);
     setExpenses(snapshot.expenses);
-    setBudgetsState(snapshot.budgets);
+    if (snapshot.budgets) setBudgetsState(snapshot.budgets);
     setNotices(snapshot.notices);
     setSuggestionIndex(snapshot.suggestionIndex);
     setWeatherOn(snapshot.weatherOn);
@@ -427,16 +439,21 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setPackingTemplates(snapshot.packingTemplates ?? []);
   }
 
-  function acceptSnapshot(snapshot: RemoteSnapshot) {
+  function acceptSnapshot(snapshot: RemoteSnapshot, request: number) {
+    if (currentGeneration.current !== generation || request <= applied.current) return false;
+    if (snapshot.moduleMask !== mask) return false;
     const collections = ['items', 'outfits', 'meals', 'recipes', 'devices', 'alerts', 'trips', 'expenses', 'adoptedTips'] as const;
-    if (collections.some((key) => !Array.isArray(snapshot?.[key])) || !snapshot.budgets || !snapshot.targets || !snapshot.model || !snapshot.notices) {
+    if (collections.some((key) => !Array.isArray(snapshot?.[key])) || (snapshot.moduleMask & 16 && !snapshot.budgets) || (snapshot.moduleMask & 2 && !snapshot.targets) || !snapshot.model || !snapshot.notices) {
       throw new Error('服务未返回完整记录');
     }
+    applied.current = request;
+    setLoaded(generation);
     applyRemote(snapshot);
     setOfflineViewer(false);
     changeSource('api');
     // The database has already acknowledged the request. Browser caching is optional.
     void saveSnapshot(cacheMemberId, snapshot, cacheSession).catch(() => {});
+    return true;
   }
 
   useEffect(() => {
@@ -444,9 +461,15 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     let cancelled = false;
     async function start() {
       try {
+        const request = ++issued.current;
         const snapshot = await api<RemoteSnapshot>('/api/snapshot');
-        if (!cancelled) acceptSnapshot(snapshot);
+        if (!cancelled) acceptSnapshot(snapshot, request);
       } catch {
+        if (cancelled) return;
+        if (sourceRef.current === 'api') {
+          setWriteMessage('同步失败，请重试。');
+          return;
+        }
         const cached = await loadSnapshot(cacheMemberId, cacheSession).catch(() => null);
         if (cancelled) return;
         setOfflineViewer(!demoMode);
@@ -456,11 +479,11 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     void start();
     return () => { cancelled = true; };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mask]);
 
   // Subscribe to real-time Home Assistant SSE updates when connected to local API
   useEffect(() => {
-    if (source !== 'api' || typeof EventSource === 'undefined') return;
+    if (!homeEnabled || !home.configured || source !== 'api' || typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/home/events');
     const onConnection = (event: MessageEvent) => {
       try {
@@ -514,7 +537,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     };
     const refreshQuietly = () => {
       if (busy.current || sourceRef.current !== 'api') return;
-      void api<RemoteSnapshot>('/api/snapshot').then((snap) => acceptSnapshot(snap)).catch(() => {});
+      if (currentGeneration.current !== generation) return;
+      const request = ++issued.current;
+      void api<RemoteSnapshot>('/api/snapshot').then((snap) => acceptSnapshot(snap, request)).catch(() => {});
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refreshQuietly();
@@ -528,7 +553,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       document.removeEventListener('visibilitychange', onVisibility);
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+  }, [source, homeEnabled, home.configured, mask]);
 
   async function reconnect() {
     if (busy.current || sourceRef.current === 'loading') return false;
@@ -536,7 +561,8 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setSaving(true);
     try {
       if (reconnectSession) return await reconnectSession();
-      acceptSnapshot(await api<RemoteSnapshot>('/api/snapshot'));
+      const request = ++issued.current;
+      if (!acceptSnapshot(await api<RemoteSnapshot>('/api/snapshot'), request)) return false;
       setWriteMessage(uncertain.current ? '已刷新记录。请核对上次操作，仅在确实需要时再次提交。' : '已重新连接，可以再次提交。');
       uncertain.current = false;
       return true;
@@ -588,8 +614,9 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     setSaving(true);
     setWriteMessage('');
     try {
+      const request = ++issued.current;
       const body = await api<WriteResponse>(path, { ...init, headers });
-      acceptSnapshot(body.snapshot);
+      acceptSnapshot(body.snapshot, request);
       unconfirmedWrite.current = null;
       if (body.error) {
         setWriteMessage(`操作未完成：${new ApiError(200, body.error).message}。请检查连接或设置后重试。`);
@@ -628,10 +655,10 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     [items, suggestionIndex, weatherLabel, weatherOn, avoidIds, todayOccasion],
   );
   const [remoteSuggestion, setRemoteSuggestion] = useState<{ key: string; value: StoreValue['suggestion'] } | null>(null);
-  const suggestionKey = useMemo(() => source === 'api' && model.configured && items.length ? JSON.stringify([
+  const suggestionKey = useMemo(() => wardrobeEnabled && source === 'api' && model.configured && items.length ? JSON.stringify([
     todayOccasion, model.baseUrl, model.model, suggestionIndex, weatherOn, weatherLabel,
     items.map(({ id, name, category, season, color, occasion }) => [id, name, category, season, color, occasion]).sort(),
-  ]) : '', [todayOccasion, items, model, source, suggestionIndex, weatherOn, weatherLabel]);
+  ]) : '', [wardrobeEnabled, todayOccasion, items, model, source, suggestionIndex, weatherOn, weatherLabel]);
   useEffect(() => {
     if (!suggestionKey) return;
     const request = new AbortController();
@@ -683,6 +710,16 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     result?: HomeResult;
     demo?: () => void;
   } | null>(null);
+  const homeSession = useMemo(() => ({ enabled: homeEnabled }), [homeEnabled]);
+  const currentHome = useRef(homeSession);
+  useLayoutEffect(() => {
+    currentHome.current = homeSession;
+    if (!homeSession.enabled) setControl(null);
+  }, [homeSession]);
+  function homeActive() {
+    return homeSession.enabled && currentHome.current === homeSession;
+  }
+
   async function previewControl(
     title: string,
     path: string,
@@ -690,7 +727,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     demo: () => void,
     extraBody?: Record<string, unknown>,
   ) {
-    if (busy.current) return false;
+    if (!homeActive() || busy.current) return false;
     setWriteMessage('');
     if (sourceRef.current === 'demo') {
       setControl({ title, path, extraBody, preview: { token: '', via: 'local', steps: demoSteps }, demo });
@@ -702,12 +739,13 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         method: 'POST',
         ...(extraBody ? { body: JSON.stringify(extraBody) } : {}),
       });
+      if (!homeActive()) return false;
       setControl({ title, path, extraBody, preview });
       return true;
     } catch (error) { setWriteMessage(`预览失败：${errorDetail(error)}`); return false; }
   }
   async function confirmControl() {
-    if (!control || control.result) return;
+    if (!homeActive() || !control || control.result) return;
     const { preview, extraBody } = control;
     await commit(
       control.path,
@@ -716,7 +754,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
         control.demo?.();
         setControl({ ...control, result: { status: 'done', results: preview.steps.map((s) => ({ id: s.id, label: s.label, action: s.change?.on ? '开启' : '关闭' })) } });
       }),
-      (body) => setControl({ ...control, result: body.scene }),
+      (body) => { if (homeActive()) setControl({ ...control, result: body.scene }); },
     );
   }
   function applyScene(name: SceneName, quiet = false) {
@@ -1417,6 +1455,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       });
     },
     controlEntity: async (entityId, action, params = {}, label) => {
+      if (!homeActive()) return { ok: false, error: 'disabled' };
       const entity = (home.entities ?? []).find((item) => item.id === entityId);
       const displayName = label || entity?.name || devices.find((d) => d.id === entityId)?.name || entityId;
       if (sourceRef.current === 'demo') {
@@ -1435,6 +1474,7 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
       }
       try {
         const path = `/api/home/entities/${encodeURIComponent(entityId)}/control`;
+        const request = ++issued.current;
         const res = await api<{
           preview?: HomePreview;
           control?: { outcome: string; status: string; label: string; error?: string };
@@ -1445,11 +1485,12 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
           headers: { 'idempotency-key': mutationKey() },
           body: JSON.stringify({ action, params }),
         });
+        if (!homeActive()) return { ok: false, error: 'disabled' };
         if (res.preview) {
           setControl({ title: displayName, path, extraBody: { action, params }, preview: res.preview });
           return { ok: true, previewed: true };
         }
-        if (res.snapshot) acceptSnapshot(res.snapshot);
+        if (res.snapshot) acceptSnapshot(res.snapshot, request);
         if (res.control?.status === 'failed') {
           toast(`${displayName}控制失败：${res.control.error || '请检查设备状态'}`);
           return { ok: false, outcome: 'rejected', error: res.control.error };
@@ -1814,7 +1855,11 @@ export function StoreProvider({ children, cacheMemberId, cacheSession, demoMode 
     },
   };
 
-  return <StoreContext.Provider value={value}>{children}{control && <HomeConfirmation {...control} saving={saving} message={writeMessage} onConfirm={() => void confirmControl()} onClose={() => setControl(null)} />}</StoreContext.Provider>;
+  const syncing = source === 'api' && loaded !== generation;
+  return <StoreContext.Provider value={value}>
+    {syncing && <main role="status">{writeMessage || '正在同步模块数据…'}
+      <button className="btn" onClick={()=>void reconnect()}>重新同步</button></main>}
+    <div style={{display:syncing ? 'none' : 'contents'}}>{children}</div>{homeEnabled && control && <HomeConfirmation {...control} saving={saving} message={writeMessage} onConfirm={() => void confirmControl()} onClose={() => setControl(null)} />}</StoreContext.Provider>;
 }
 
 // Hook lives next to the provider so pages share one session store.

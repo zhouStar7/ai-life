@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { Link } from 'react-router-dom';
 import type { HomeLayoutSchemeView } from '../../../shared/homeLayout';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -36,15 +37,17 @@ function itemPayload(draft: EntryDraft): ClothingDraft {
 }
 
 function useCabinets() {
+  const {home} = useModules();
   const [layout, setLayout] = useState<HomeLayoutSchemeView>();
   useEffect(() => {
+    if (!home) return;
     let cancelled = false;
     void api<{ layouts: HomeLayoutSchemeView[] }>('/api/home/layouts').then(({ layouts }) => {
       if (!cancelled) setLayout(layouts.find(row => row.active));
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, []);
-  if (!layout) return [];
+  }, [home]);
+  if (!home || !layout) return [];
   return layout.data.rooms.flatMap(room => layout.data.furniture
     .filter(f => f.kind === 'wardrobe' && f.roomId === room.id)
     .map((f, index, cabinets) => ({ homeLayoutId: layout.id, homeRoomId: room.id, homeFurnitureId: f.id,
@@ -66,6 +69,7 @@ function EntryFields({ cabinets, wishlist, draft, onChange, disabled, autoFocus 
   disabled: boolean;
   autoFocus?: boolean;
 }) {
+  const {home} = useModules();
   const selected = cabinetFor(cabinets, draft);
   const unavailable = !!draft.homeFurnitureId && !selected;
   const priceErrorId = useId();
@@ -94,7 +98,7 @@ function EntryFields({ cabinets, wishlist, draft, onChange, disabled, autoFocus 
         <Field key={key} label={label}><input type="number" disabled={disabled} min={key.startsWith('temp') ? -80 : 1} max={key.startsWith('temp') ? 80 : 5}
           value={draft[key] ?? ''} onChange={e => onChange({ [key]: e.target.value === '' ? null : Number(e.target.value) })} /></Field>)}
       </div></details>
-      {!wishlist && <Field label="家庭衣柜" wide>
+      {home && !wishlist && <Field label="家庭衣柜" wide>
         <select disabled={disabled} value={unavailable ? 'missing' : selected ? 'id:' + selected.homeFurnitureId : ''}
           onChange={event => {
             const next = cabinets.find(c => 'id:' + c.homeFurnitureId === event.target.value);

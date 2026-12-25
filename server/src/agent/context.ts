@@ -44,7 +44,7 @@ export async function buildContext(db: PrismaClient) {
     pantry: pantryStock,
     kcal,
     protein,
-    proteinGap: Math.max(0, snap.targets.protein - protein),
+    proteinGap: snap.targets ? Math.max(0, snap.targets.protein - protein) : 0,
     homeConnected: snap.home.connected,
     roomEnvs: roomEnvs.slice(0, 8),
     activeDevices,
@@ -56,7 +56,7 @@ export async function buildContext(db: PrismaClient) {
       ? { id: upcoming.id, title: upcoming.title, missing: packing.filter((item) => !item.done).map((item) => item.text) }
       : null,
     spend: snap.spending.byTag,
-    budgetLeft: snap.budgets.total - snap.spending.monthTotal,
+    budgetLeft: snap.budgets ? snap.budgets.total - snap.spending.monthTotal : 0,
   };
 }
 

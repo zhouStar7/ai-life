@@ -1,3 +1,4 @@
+import { ModuleProvider } from './ModuleProvider';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import { Shell } from './components/Shell';
@@ -22,9 +23,9 @@ function AccountApp() {
   if (offlineAccount) return <StoreProvider key={`offline:${offlineAccount.hint}`} cacheMemberId={offlineAccount.memberId} cacheSession={offlineAccount.hint} reconnectSession={refresh}>
     <ConnectedApp />
   </StoreProvider>;
-  if (session?.demo || session?.member) return <StoreProvider key={session.cacheSession ?? session.member?.id ?? 'demo'} cacheMemberId={session.member?.id ?? null} cacheSession={session.cacheSession} demoMode={session.demo}>
+  if (session?.demo || session?.member) return <ModuleProvider key={session.cacheSession ?? session.member?.id ?? 'demo'}><StoreProvider key={session.cacheSession ?? session.member?.id ?? 'demo'} cacheMemberId={session.member?.id ?? null} cacheSession={session.cacheSession} demoMode={session.demo}>
     <ConnectedApp />
-  </StoreProvider>;
+  </StoreProvider></ModuleProvider>;
   return <LoginPage />;
 }
 

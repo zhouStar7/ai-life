@@ -9,17 +9,19 @@ type Signal = {id:string;occasion:string;kind:string;label:string};
 type Profile = Record<keyof typeof fields,string | number | null> & {today:boolean;tomorrow:boolean;signals:Signal[];summary:string[]};
 const path = '/api/wardrobe/profile';
 
-export function WardrobeProfileSettings() {
+export function WardrobeProfileSettings({enabled = true}: {enabled?: boolean}) {
   const [draft,setDraft] = useState<Profile>();
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
   useEffect(()=>{
+    if (!enabled || draft) return;
     let active = true;
     api<Profile>(path).then(data=>{
       if (active) setDraft({...data,today:data.today ?? true,tomorrow:data.tomorrow ?? true});
     }).catch(e=>setMessage(errorDetail(e)));
     return ()=>{active=false};
-  },[]);
+  },[enabled,draft]);
+  if (!enabled) return null;
   async function change(id?:string) {
     if (!draft || busy || (id==='all' && !confirm('重置全部审美偏好？已保存的计划和实穿记录会保留。'))) return;
     setBusy(true);

@@ -1,6 +1,7 @@
 import { SCENES, type SceneName } from '../types';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { permitted, useModules } from "../modules";
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { outfitTargetDate, samePieces } from '../../../shared/wardrobe';
 import { isLocalDate, useLocalDate } from '../localDate';
 import { pickRecipe } from '../dietPlan';
@@ -59,6 +60,14 @@ function HeaderContext({ weather }: { weather: string }) {
 }
 
 export function Shell() {
+  const m = useModules();
+  const enabled = MAIN_NAV.filter(item => item.to !== '/' && permitted(m.mask,item.to));
+  const life = LIFE_NAV.filter(item => permitted(m.mask,item.to));
+  const guide = <section className="card"><h2>{enabled.length ? '这个模块已关闭' : '选择你想使用的模块'}</h2>
+    <p className="muted">历史记录仍然保留，可以随时重新启用。</p>
+    <NavLink className="btn" to="/settings?category=modules">设置功能模块</NavLink>
+    {enabled.length > 0 && <NavLink className="btn-ghost" to="/">返回首页</NavLink>}</section>;
+  const landing = enabled.length === 0 ? guide : enabled.length === 1 ? <Navigate replace to={enabled[0].to}/> : <OverviewPage onArrange={openArrange}/>;
   const location = useLocation();
   const navigate = useNavigate();
   const store = useStore();
@@ -97,7 +106,7 @@ export function Shell() {
             <span className="seal-mark" aria-hidden="true">AI</span>
             <div className="brand-name">管家</div>
           </div>
-          <nav className="nav-block" aria-label="主导航">{MAIN_NAV.map(navLink)}</nav>
+          <nav className="nav-block" aria-label="主导航">{MAIN_NAV.filter(item => permitted(m.mask,item.to)).map(navLink)}</nav>
         </div>
         <div className="user">
           {navLink(SETTINGS_NAV)}
@@ -120,7 +129,7 @@ export function Shell() {
               </CommandPalette>
             </div>
             <div className="header-actions">
-              <button type="button" className="header-arrange" aria-haspopup="dialog" onClick={openArrange}>今天想安排什么？</button>
+              {m.full && <button type="button" className="header-arrange" aria-haspopup="dialog" onClick={openArrange}>今天想安排什么？</button>}
               <HeaderContext weather={store.weatherOn ? store.weatherLabel : ''} />
             </div>
           </div>
@@ -128,16 +137,16 @@ export function Shell() {
         <main className="viewport" ref={viewportRef}>
           <SaveStatus />
           <Suspense fallback={<p role="status" className="page-loading">正在打开页面…</p>}>
-            <Routes>
-              <Route path="/" element={<OverviewPage onArrange={openArrange} />} />
+            {!permitted(m.mask,location.pathname.toLowerCase()) ? guide : <Routes>
+              <Route path="/" element={landing} />
               <Route path="/wardrobe" element={<WardrobePage searchHost={wardrobeSearchHost} />} />
               <Route path="/diet" element={<DietPage />} />
               <Route path="/home" element={<HomePage />} />
               <Route path="/travel" element={<TravelPage />} />
               <Route path="/spending" element={<SpendingPage />} />
               <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<OverviewPage onArrange={openArrange} />} />
-            </Routes>
+              <Route path="*" element={landing} />
+            </Routes>}
           </Suspense>
         </main>
       </div>
@@ -146,15 +155,15 @@ export function Shell() {
       </div>
       <nav className="tabbar" aria-label="主导航">
         <NavLink to="/" end className={({ isActive }) => isActive ? 'tab active' : 'tab'}><Icon name="overview" /><span>今日</span></NavLink>
-        <button type="button" className={lifeActive || navOpen ? 'tab active' : 'tab'} aria-haspopup="dialog" aria-expanded={navOpen} onClick={() => setNavAt(location.key)}><Icon name="menu" /><span>生活</span></button>
-        <button type="button" className="tab tab-ai" aria-haspopup="dialog" onClick={openArrange}><span className="ai-orb"><Icon name="spark" /></span><span>AI 安排</span></button>
-        <NavLink to="/spending" className={({ isActive }) => isActive ? 'tab active' : 'tab'}><Icon name="spending" /><span>账本</span></NavLink>
+        {life.length > 0 && <button type="button" className={lifeActive || navOpen ? 'tab active' : 'tab'} aria-haspopup="dialog" aria-expanded={navOpen} onClick={() => setNavAt(location.key)}><Icon name="menu" /><span>生活</span></button>}
+        {m.full && <button type="button" className="tab tab-ai" aria-haspopup="dialog" onClick={openArrange}><span className="ai-orb"><Icon name="spark" /></span><span>AI 安排</span></button>}
+        {m.spending && <NavLink to="/spending" className={({ isActive }) => isActive ? 'tab active' : 'tab'}><Icon name="spending" /><span>账本</span></NavLink>}
         <NavLink to="/settings" className={({ isActive }) => isActive ? 'tab active' : 'tab'}><Icon name="settings" /><span>我的</span></NavLink>
       </nav>
-      {navOpen && (
+      {life.length > 0 && navOpen && (
         <Modal title="我的生活" onClose={() => setNavAt(null)}>
           <nav className="life-grid" aria-label="生活模块">
-            {LIFE_NAV.map(({ to, icon, label, description }) => (
+            {life.map(({ to, icon, label, description }) => (
               <NavLink key={to} to={to} className={`life-entry life-${icon}`} onClick={() => setNavAt(null)}>
                 <span className="module-icon"><Icon name={icon} /></span>
                 <strong>{label}</strong>
@@ -164,7 +173,7 @@ export function Shell() {
           </nav>
         </Modal>
       )}
-      {aiOpen && <AiModal onClose={() => setAiOpen(false)} onOpen={(href) => { setAiOpen(false); navigate(href); }} />}
+      {m.full && aiOpen && <AiModal onClose={() => setAiOpen(false)} onOpen={(href) => { setAiOpen(false); navigate(href); }} />}
     </div>
   );
 }

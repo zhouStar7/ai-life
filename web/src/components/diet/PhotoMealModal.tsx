@@ -1,3 +1,4 @@
+import { useModules } from '../../modules';
 import { useEffect, useMemo, useState } from 'react';
 import { FOOD_SUBCATEGORIES } from '../../../../shared/diet';
 import { useStore } from '../../store';
@@ -30,6 +31,7 @@ export function PhotoMealModal({
   onSaved: (date: string) => void;
   onClose: () => void;
 }) {
+  const m = useModules();
   const store = useStore();
   const [recognizing, setRecognizing] = useState(true);
   const [statusKind, setStatusKind] = useState<'loading' | 'ok' | 'degraded'>('loading');
@@ -135,7 +137,7 @@ export function PhotoMealModal({
 
     const effectiveAccuracy: MealAccuracy = accuracy === 'unknown' && totals.kcal > 0 ? 'estimated' : accuracy;
     const parsedAmount = Number(expAmount);
-    const expense = logExpense && Number.isFinite(parsedAmount) && parsedAmount > 0
+    const expense = m.spending && logExpense && Number.isFinite(parsedAmount) && parsedAmount > 0
       ? {
           amount: parsedAmount,
           merchant: expMerchant.trim() || cleanName,
@@ -292,7 +294,7 @@ export function PhotoMealModal({
           </Field>
         </div>
 
-        <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 12, background: 'var(--bg-inner)' }}>
+        {m.spending && <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 12, background: 'var(--bg-inner)' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
             <input type="checkbox" checked={logExpense} onChange={(e) => setLogExpense(e.target.checked)} />
             <strong>同时记一笔餐饮账（写入支出模块统一结算）</strong>
@@ -312,7 +314,7 @@ export function PhotoMealModal({
               </Field>
             </div>
           )}
-        </div>
+        </div>}
 
         <div className="modal-actions">
           <button type="button" className="btn-ghost" onClick={onClose}>取消</button>

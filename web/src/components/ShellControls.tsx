@@ -1,3 +1,4 @@
+import { permitted, useModules } from '../modules';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
@@ -19,6 +20,7 @@ const destinations = [
 type Entry = { id: string; title: string; meta: string; href?: string; action?: () => void };
 
 export function CommandPalette({ onArrange, children }: { onArrange: () => void; children?: ReactNode }) {
+  const m = useModules();
   const store = useStore();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -27,7 +29,7 @@ export function CommandPalette({ onArrange, children }: { onArrange: () => void;
   const inputRef = useRef<HTMLInputElement>(null);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filter = (entries: Entry[]) => entries.filter(entry => `${entry.title} ${entry.meta}`.toLowerCase().includes(q));
+    const filter = (entries: Entry[]) => entries.filter(entry => (entry.href ? permitted(m.mask,entry.href) : m.full) && `${entry.title} ${entry.meta}`.toLowerCase().includes(q));
     return [
       { label: '快捷操作', entries: filter([{ id: 'arrange', title: 'AI 安排', meta: '今天想安排什么？', action: onArrange }]) },
       { label: '页面', entries: filter(destinations.map(item => ({ id: item.href, title: item.title, meta: '打开页面', href: item.href }))) },
@@ -36,7 +38,7 @@ export function CommandPalette({ onArrange, children }: { onArrange: () => void;
       { label: '设备', entries: q ? filter(store.devices.map(item => ({ id: `device-${item.id}`, title: item.name, meta: item.room, href: '/home' }))).slice(0, 5) : [] },
       { label: '行程', entries: q ? filter(store.trips.map(item => ({ id: `trip-${item.id}`, title: item.title, meta: item.dateLabel, href: '/travel' }))).slice(0, 5) : [] },
     ].filter(group => group.entries.length);
-  }, [query, store.items, store.recipes, store.devices, store.trips, onArrange]);
+  }, [m.mask, m.full, query, store.items, store.recipes, store.devices, store.trips, onArrange]);
   const entries = groups.flatMap(group => group.entries);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

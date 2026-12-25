@@ -1,3 +1,4 @@
+import { useModules } from '../modules';
 import { WishlistTab } from '../components/WishlistTab';
 import { IdleAuditModal } from '../components/IdleAuditModal';
 import { OutfitWorkbench } from '../components/OutfitWorkbench';
@@ -73,6 +74,7 @@ function WardrobeSidebar({
   alreadySaved: boolean;
   onSaveSuggestion: () => void;
 }) {
+  const m = useModules();
   const store = useStore();
   const today = useLocalDate();
   const plans = store.outfitPlans.filter(plan => plan.date === today);
@@ -123,7 +125,7 @@ function WardrobeSidebar({
         </div>
       </section>
 
-      <section className="card wardrobe-panel" aria-labelledby="wardrobe-spend">
+      {m.spending && <section className="card wardrobe-panel" aria-labelledby="wardrobe-spend">
         <header className="wardrobe-panel-head">
           <h2 id="wardrobe-spend">{month === today.slice(0, 7) ? '本月衣类支出' : `${Number(month.slice(5))} 月衣类支出`}</h2>
           <Link className="wardrobe-link" to={`/spending?${new URLSearchParams({ tag: '衣', month })}`}>查看账单</Link>
@@ -135,7 +137,7 @@ function WardrobeSidebar({
             <p className="wardrobe-meta">{amount > budget ? `超出预算 ${yuan(amount - budget)}` : `预算还剩 ${yuan(budget - amount)}`}</p>
           </>
         ) : <p className="wardrobe-meta">衣类预算未设置</p>}
-      </section>
+      </section>}
     </aside>
   );
 }
