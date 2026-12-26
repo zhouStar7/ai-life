@@ -11,6 +11,7 @@ import grp
 import socketserver
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -257,40 +258,67 @@ def dispatch(request):
         return {k: state.get(k) for k in ['current', 'available', 'notes', 'busy', 'phase', 'result']} | {'accepted': accepted}
 
 
+def reject(reason):
+    # Only constant diagnostics, never request data, proc contents or exception text.
+    print(f'ai-life-update: {reason}', file=sys.stderr, flush=True)
+    return False
+
+
 def app_process(pid, init_pid, uses_init):
-    if not uses_init:
-        return pid == init_pid
-    # Docker init launches the CMD shell, which execs Node after migration.
     proc = Path('/proc') / str(pid)
+    init = Path('/proc') / str(init_pid)
     try:
-        return (proc.joinpath('comm').read_text().strip() == 'node'
-                and re.search(r'^PPid:\s+(\d+)$', proc.joinpath('status').read_text(), re.M)[1] == str(init_pid)
-                and proc.joinpath('ns/pid').samefile(Path('/proc') / str(init_pid) / 'ns/pid'))
-    except (OSError, TypeError):
-        return False
+        if uses_init:
+            parent = re.search(r'^PPid:[ \t]+([0-9]+)$', (proc / 'status').read_text(), re.M)
+            if not parent or parent[1] != str(init_pid) or (init / 'comm').read_text().strip() != 'docker-init':
+                return reject('unexpected parent')
+            if not (proc / 'ns/pid').samefile(init / 'ns/pid'):
+                return reject('PID namespace mismatch')
+        elif pid != init_pid:
+            return reject('unexpected app PID')
+        if (proc / 'comm').read_text().strip() not in ('node', 'MainThread'):
+            return reject('unexpected process name')
+        # Match the running inode against the official Node image, even if argv[0] is spoofed.
+        exe = proc / 'exe'
+        if os.readlink(exe) != '/usr/local/bin/node' or not exe.samefile(init / 'root/usr/local/bin/node'):
+            return reject('Node executable mismatch')
+        return True
+    except (OSError, ValueError):
+        return reject('cannot verify process identity')
 
 
 def authorized(connection):
     pid, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if pid <= 0 or uid != 1000:
+        return reject('invalid peer credentials')
     info = container()
-    return (pid > 0 and uid == 1000 and info['State']['Running']
-            and info['State']['Pid'] > 0
-            and app_process(pid, info['State']['Pid'], info['HostConfig'].get('Init'))
-            and str(grp.getgrnam('ai-life-update').gr_gid)
-            in (info['HostConfig']['GroupAdd'] or []))
+    if not info['State']['Running'] or info['State']['Pid'] <= 0:
+        return reject('app unavailable')
+    gid = grp.getgrnam('ai-life-update').gr_gid
+    if gid in (0, 1000) or str(gid) not in (info['HostConfig']['GroupAdd'] or []):
+        return reject('invalid update group')
+    return app_process(pid, info['State']['Pid'], info['HostConfig'].get('Init'))
 
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
-        self.connection.settimeout(3)
+        failure = 'authentication failed'
         try:
+            self.connection.settimeout(3)
             if not authorized(self.connection):
                 return
+            failure = 'invalid request'
             request = json.loads(self.rfile.readline(256))
-            if isinstance(request, dict):
-                self.wfile.write(json.dumps(dispatch(request)).encode())
-        except (ValueError, OSError, LookupError, subprocess.SubprocessError):
-            pass
+            if not isinstance(request, dict):
+                reject(failure)
+                return
+            failure = 'request processing failed'
+            response = dispatch(request)
+            if 'version' in request and not response['accepted']:
+                reject('update declined')
+            self.wfile.write(json.dumps(response).encode())
+        except (ValueError, TypeError, OSError, LookupError, struct.error, subprocess.SubprocessError):
+            reject(failure)
 
 
 def monitor():
