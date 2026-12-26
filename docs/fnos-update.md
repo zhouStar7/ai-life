@@ -45,3 +45,16 @@ WantedBy=multi-user.target
 隔离迁移、隔离健康检查或切流前预建容器失败时，自动使用该次 rollback.json 指向的旧镜像和未修改的原始卷重建。一旦进入切流启动边界（`exposed=true`），容器可能已承接新写入，此时若启动超时或后续健康检查失败，更新器不会自动回滚覆盖新卷，而是保留当前卷并锁定安装（`blocked=true`）交由管理员人工核对，确保回退不丢写。恢复失败或宿主进程在更新中中断同样会锁定安装。此时停止更新服务和应用，按 status.json 中的 recovery 找到同一 release，核对 manifest.json 的 current、镜像 ID 与实际卷。未进入停写阶段时先核实当前容器未变。已进入停写阶段且确认无新写入时，可将匹配的 rollback.json 复制为 active.json，使用上面的启动命令恢复；若已过 `exposed=true` 边界，须先检查候选卷数据后再决定保留或合并。如果原卷损坏，先从同一次 backup-data 和 backup-media 分别复制到新目录并保留所有权，在恢复覆盖文件中按对应容器路径挂载副本。切勿混用不同批次。健康和数据核对通过后，将 status.json 重建为上述初始格式并填写已恢复版本，再启动更新服务。不要清理正在挂载的数据目录或仍需回退的镜像及备份。
 
 本地回归可运行 `python3 -B scripts/test_fnos_update.py -v`。该测试使用临时 SQLite 和媒体，模拟 Git、Docker 和健康结果。上线前仍需在非生产飞牛设备验证挂载权限、构建、升级、故障注入、恢复及断电后的人工接管。
+
+## 已部署主机更新宿主脚本
+
+应用更新不会替换宿主服务。确认没有更新正在执行、没有待处理的恢复任务后，以管理员身份在可信版本的源码根目录执行以下命令，保留原有配置和状态文件。
+
+```sh
+install -o root -g root -m 0700 scripts/fnos_update.py /var/lib/ai-life-updater/fnos_update.py &&
+systemctl restart ai-life-update.service
+systemctl is-active ai-life-update.service
+journalctl -u ai-life-update.service -n 30 --no-pager
+```
+
+重新打开系统更新页确认版本。官方镜像中的 Node 主进程可显示为 `MainThread` 或 `node`。若日志提示 `Node executable mismatch`，请核对容器内的 `/usr/local/bin/node` 与实际运行文件是否一致。若提示 `cannot verify process identity`，检查宿主服务对进程的 /proc 访问权限。

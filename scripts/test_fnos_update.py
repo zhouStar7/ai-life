@@ -6,7 +6,11 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 import json
 import struct
-import fnos_update as u
+import io
+if __package__:
+    from . import fnos_update as u
+else:
+    import fnos_update as u
 
 OLD, NEW = 'a' * 40, 'b' * 40
 
@@ -53,7 +57,9 @@ class Recovery(unittest.TestCase):
         connection = Mock()
         info = {'State': {'Running': True, 'Pid': 42}, 'HostConfig': {'GroupAdd': ['45001']}}
         with patch.object(u.socket, 'SO_PEERCRED', 17, create=True), patch.object(u, 'container', return_value=info), \
-             patch.object(u.grp, 'getgrnam', return_value=Mock(gr_gid=45001)):
+             patch.object(u.grp, 'getgrnam', return_value=Mock(gr_gid=45001)), \
+             patch.object(Path, 'read_text', return_value='node'), patch.object(Path, 'samefile', return_value=True), \
+             patch.object(u.os, 'readlink', return_value='/usr/local/bin/node'):
             for pid, uid, allowed in [(42, 1000, True), (43, 1000, False), (42, 1001, False)]:
                 connection.getsockopt.return_value = struct.pack('3i', pid, uid, 1000)
                 self.assertEqual(u.authorized(connection), allowed)
@@ -67,14 +73,51 @@ class Recovery(unittest.TestCase):
         info = {'State': {'Running': True, 'Pid': 42}, 'HostConfig': {'Init': True, 'GroupAdd': ['45001']}}
         with patch.object(u.socket, 'SO_PEERCRED', 17, create=True), patch.object(u, 'container', return_value=info), \
              patch.object(u.grp, 'getgrnam', return_value=Mock(gr_gid=45001)), \
-             patch.object(Path, 'read_text') as read, patch.object(Path, 'samefile') as same:
-            for name, parent, namespace, allowed in [('node', 42, True, True), ('node', 41, True, False),
-                                                      ('sh', 42, True, False), ('node', 42, False, False)]:
-                read.side_effect = [name, f'Name: node\nPPid:\t{parent}\n']
-                same.return_value = namespace
-                self.assertEqual(u.authorized(connection), allowed)
-            read.side_effect = FileNotFoundError()
+             patch.object(Path, 'read_text') as read, patch.object(Path, 'samefile') as same, \
+             patch.object(u.os, 'readlink') as link, patch.object(u.sys, 'stderr', new_callable=io.StringIO) as log:
+            node = '/usr/local/bin/node'
+            for name, parent, init, namespace, exe, inode, allowed in [
+                ('node', 42, 'docker-init', True, node, True, True),
+                ('MainThread', 42, 'docker-init', True, node, True, True),
+                ('sh', 42, 'docker-init', True, node, True, False),
+                ('node', 42, 'docker-init', True, '/bin/sh', True, False),
+                ('MainThread', 42, 'docker-init', True, '/tmp/SECRET/node', True, False),
+                ('node', 42, 'docker-init', True, node, False, False),
+                ('node', 41, 'docker-init', True, node, True, False),
+                ('node', 42, 'sh', True, node, True, False),
+                ('node', 42, 'docker-init', False, node, True, False),
+            ]:
+                with self.subTest(name=name, parent=parent, init=init, namespace=namespace, exe=exe, inode=inode):
+                    read.side_effect = [f'PPid:\t{parent}\n', init, name]
+                    same.side_effect = [namespace, inode]
+                    link.return_value = exe
+                    self.assertEqual(u.authorized(connection), allowed)
+            link.assert_called_with(Path('/proc/43/exe'))
+            read.side_effect = PermissionError('SECRET')
             self.assertFalse(u.authorized(connection))
+            self.assertIn('Node executable mismatch', log.getvalue())
+            self.assertNotIn('SECRET', log.getvalue())
+
+    def test_handler_diagnostics(self):
+        handler = Mock()
+        with patch.object(u.sys, 'stderr', new_callable=io.StringIO) as log, \
+             patch.object(u, 'authorized') as auth, patch.object(u, 'dispatch') as dispatch:
+            auth.side_effect = OSError('SECRET')
+            u.Handler.handle(handler)
+            auth.side_effect = None
+            auth.return_value = True
+            for data in (b'SECRET', b'["SECRET"]', b'{"version":"SECRET"}'):
+                handler.rfile.readline.return_value = data
+                dispatch.side_effect = ValueError('SECRET')
+                u.Handler.handle(handler)
+            handler.wfile.write.assert_not_called()
+            dispatch.side_effect = None
+            dispatch.return_value = {'accepted': False}
+            u.Handler.handle(handler)
+            handler.wfile.write.assert_called_once_with(b'{"accepted": false}')
+            for reason in ('authentication failed', 'invalid request', 'request processing failed', 'update declined'):
+                self.assertIn(reason, log.getvalue())
+            self.assertNotIn('SECRET', log.getvalue())
 
     def simulate(self, failure):
         real = u.command
