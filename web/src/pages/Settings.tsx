@@ -14,7 +14,8 @@ import { WeatherSettings } from '../components/WeatherSettings';
 import { api, errorDetail } from '../api/client';
 import { useAuth } from '../auth';
 import { yuan } from '../format';
-import { currentTheme, selectTheme, THEMES } from '../theme';
+import { followBrowser, selectTheme, useAppearance } from '../theme';
+import { THEMES } from '../../../shared/theme';
 
 
 const categories = { general:'通用', appearance:'外观', model:'模型', modules:'功能模块', updates:'系统更新' };
@@ -129,29 +130,28 @@ export function SettingsPage() {
 }
 
 function ThemeSettings() {
-  const [selected, setSelected] = useState(currentTheme);
-
+  const { value, selected } = useAppearance();
   return (
-    <section className="card" aria-labelledby="theme-heading">
+    <section className="card appearance" aria-labelledby="theme-heading">
+      <label className="module-option theme-follow">
+        <span>跟随浏览器深浅设置</span>
+        <input type="checkbox" role="switch" checked={value.followSystem}
+          aria-describedby="theme-help" onChange={event => followBrowser(event.target.checked)} />
+      </label>
+      <p id="theme-help" className="muted">系统浅色时使用下方选中的浅色主题，系统深色时自动切换为「暗夜微光」</p>
       <h2 id="theme-heading">外观主题</h2>
-      <p className="muted">应用到所有页面，选择会保存在当前浏览器。</p>
-      <fieldset className="theme-options" aria-labelledby="theme-heading">
-        {THEMES.map((theme) => (
-          <label key={theme.id} className="theme-option">
-            <span aria-hidden="true" className="theme-preview" data-theme={theme.id}>
-              <span className="theme-preview-sidebar"><i /><i /><i /></span>
-              <span className="theme-preview-body"><i /><span><i /><i /></span></span>
+      <div className="theme-options">
+        {THEMES.map(({ id, name }) => (
+          <button key={id} type="button" className="theme-option" aria-pressed={selected === id}
+            onClick={() => selectTheme(id)}>
+            <span aria-hidden="true" className="theme-preview" data-theme={id}>
+              <span><i /></span>
             </span>
-            <span className="theme-option-label">
-              <span>{theme.name}</span>
-              <input type="radio" name="appearance-theme" value={theme.id} checked={selected === theme.id} onChange={() => {
-                selectTheme(theme.id);
-                setSelected(theme.id);
-              }} />
-            </span>
-          </label>
+            <span className="theme-option-label">{name}{selected === id && <b aria-hidden="true">✓</b>}</span>
+            <small className="muted">{id === 'obsidian' ? '深色' : '浅色'}</small>
+          </button>
         ))}
-      </fieldset>
+      </div>
     </section>
   );
 }

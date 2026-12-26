@@ -80,6 +80,19 @@ test('one owner wins first registration and accounts remain isolated', async (t)
   assert.equal((await app.request('/api/weather/check', json({ city: '三亚' }, cookie))).status, 403);
   assert.equal((await app.request('/api/model/check', json({ capability: 'image_gen' }, cookie))).status, 403);
   assert.equal((await app.request('/api/snapshot', { headers: { cookie, 'x-account-session': session.cacheSession } })).status, 401);
+  await t.test('appearance persists per member and rejects invalid overrides', async () => {
+    const path = '/api/settings/appearance';
+    const read = async (cookie: string) => (await app.request(path, { headers: { cookie } })).json();
+    const write = (value: object) => app.request(path, { ...json(value, cookie), method: 'PUT' });
+    const locked = { lightTheme: 'forest', followSystem: false, darkLocked: true };
+    assert.equal((await write(locked)).status, 200);
+    for (const patch of [{ lightTheme: 'obsidian' }, { lightTheme: 'bad' }, { followSystem: 0 },
+      { darkLocked: 'false' }, { followSystem: true }, { memberId: 'local' }]) {
+      assert.equal((await write({ ...locked, ...patch })).status, 400);
+    }
+    assert.deepEqual(await read(cookie), { ...locked, configured: true });
+    assert.deepEqual(await read(ownerCookie), { lightTheme: 'apple', followSystem: true, darkLocked: false, configured: false });
+  });
   const preferences = async (cookie: string) => (await (await app.request('/api/modules', { headers: { cookie } })).json()).mask;
   assert.equal(await preferences(ownerCookie), 31);
   const setMask = (mask: unknown) => app.request('/api/modules', { ...json({ mask, memberId: 'local' }, cookie), method:'PUT' });

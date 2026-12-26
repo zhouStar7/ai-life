@@ -1,10 +1,43 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="chinese-ink">
+<html lang="zh-CN" data-theme="apple">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f8f3" />
+    <meta name="theme-color" content="#F2F2F7" />
+    <script>
+      (() => {
+        const colors = { apple: '#F2F2F7', warm: '#F6F2EA', swiss: '#FAFAFA', forest: '#F1F4F0', obsidian: '#111215' };
+        const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+        let theme = dark ? 'obsidian' : 'apple';
+        try {
+          const isDemo = '%VITE_AI_LIFE_MODE%' === 'demo';
+          let key = 'ai_life_appearance';
+          if (!isDemo) {
+            const account = JSON.parse(localStorage.getItem('ai-life-active-account') || 'null');
+            const hint = document.cookie.match(/(?:^|;\s*)ailife-context=([a-f0-9]{64})(?:;|$)/)?.[1] || null;
+            if (account && typeof account.memberId === 'string' && account.memberId && typeof account.hint === 'string' && account.hint === hint) {
+              key = 'ai_life_appearance:' + account.memberId;
+            }
+          }
+          const raw = localStorage.getItem(key);
+          const value = JSON.parse(raw);
+          if (value && Object.keys(value).length === 3 && ['apple', 'warm', 'swiss', 'forest'].includes(value.lightTheme)
+            && typeof value.followSystem === 'boolean' && typeof value.darkLocked === 'boolean'
+            && !(value.followSystem && value.darkLocked)) {
+            theme = (value.followSystem ? dark : value.darkLocked) ? 'obsidian' : value.lightTheme;
+          } else if (!raw && key === 'ai_life_appearance' && ['chinese-zen', 'slate-teal'].includes(localStorage.getItem('ai_life_theme'))) {
+            theme = 'obsidian';
+          }
+        } catch { /* Storage may be unavailable. */ }
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.classList.toggle('dark', theme === 'obsidian');
+        root.style.colorScheme = theme === 'obsidian' ? 'dark' : 'light';
+        root.style.backgroundColor = colors[theme];
+        document.querySelector('meta[name="theme-color"]').content = colors[theme];
+      })();
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>AI Life · 生活管家</title>

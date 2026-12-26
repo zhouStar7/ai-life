@@ -13,7 +13,7 @@ export function PopoverContent({ className, ...props }: ComponentProps<typeof Pr
         sideOffset={6}
         collisionPadding={8}
         onEscapeKeyDown={(event) => event.stopPropagation()}
-        className={cn('life-popover tw:bg-card tw:text-main tw:rounded-box', className)}
+        className={cn('life-popover tw:bg-popover tw:text-popover-foreground tw:rounded-box', className)}
         {...props}
       />
     </Primitive.Portal>

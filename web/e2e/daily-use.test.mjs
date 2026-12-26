@@ -138,51 +138,260 @@ test('personal workspace daily use in Chrome', async (t) => {
     const theme = () => root.getAttribute('data-theme');
     const app = page.locator('.app');
     const background = () => app.evaluate((node) => getComputedStyle(node).backgroundColor);
-    assert.equal(await theme(), 'chinese-ink');
+    assert.equal(await theme(), 'apple');
     const defaultBackground = await background();
 
     await page.getByRole('link', { name: '我的', exact: true }).click();
-    const choices = page.getByRole('group', { name: '外观主题' });
-    const ink = choices.getByRole('radio', { name: '宣纸水墨' });
-    await ink.waitFor();
-    assert.equal(await choices.getByRole('radio').count(), 5);
-    assert.equal(await ink.isChecked(), true);
-    await ink.press('ArrowRight');
-    assert.equal(await choices.getByRole('radio', { name: '玄墨松青' }).isChecked(), true);
-    assert.equal(await theme(), 'chinese-zen');
+    const openAppearance = () => page.getByRole('button', { name: '外观', exact: true }).click();
+    await openAppearance();
+    const choices = page.getByRole('region', { name: '外观主题' });
+    const dark = choices.getByRole('button', { name: /暗夜微光/ });
+    await dark.waitFor();
+    assert.equal(await choices.getByRole('button').count(), 5);
+    assert.equal(await choices.getByRole('switch').isChecked(), true);
+    await dark.press('Enter');
+    assert.equal(await choices.getByRole('switch').isChecked(), false);
+    assert.equal(await theme(), 'obsidian');
     assert.equal(await root.evaluate(node => getComputedStyle(node).colorScheme), 'dark');
     const darkBackground = await background();
     assert.notEqual(darkBackground, defaultBackground);
-    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#0f1311');
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#111215');
 
     await page.getByRole('button', { name: '生活', exact: true }).click();
     const menu = page.getByRole('dialog', { name: '我的生活' });
-    assert.equal(await menu.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(24, 30, 27)');
+    assert.equal(await menu.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(26, 28, 33)');
     await menu.getByRole('link', { name: /饮食/ }).click();
     await page.getByTestId('add-meal').waitFor();
-    assert.equal(await theme(), 'chinese-zen');
+    assert.equal(await theme(), 'obsidian');
     assert.equal(await background(), darkBackground);
     await page.reload();
     await page.getByTestId('add-meal').waitFor();
-    assert.equal(await theme(), 'chinese-zen');
+    assert.equal(await theme(), 'obsidian');
     assert.equal(await background(), darkBackground);
 
     await page.getByRole('link', { name: '我的', exact: true }).click();
-    assert.equal(await choices.getByRole('radio', { name: '玄墨松青' }).isChecked(), true);
+    await openAppearance();
+    assert.equal(await dark.getAttribute('aria-pressed'), 'true');
     for (const [name, id, scheme] of [
-      ['黑白极简', 'mono-minimal', 'light'],
-      ['深海青蓝', 'slate-teal', 'dark'],
-      ['北欧暖白', 'warm-nordic', 'light'],
-      ['宣纸水墨', 'chinese-ink', 'light'],
+      ['精致瑞士', 'swiss', 'light'],
+      ['森林自然', 'forest', 'light'],
+      ['温润纸感', 'warm', 'light'],
+      ['苹果通透', 'apple', 'light'],
     ]) {
       const preview = choices.locator(`[data-theme="${id}"]`);
       const previewBackground = await preview.evaluate(node => getComputedStyle(node).backgroundColor);
-      await choices.getByRole('radio', { name }).check();
+      await choices.getByRole('button', { name }).click();
       assert.equal(await theme(), id);
       assert.equal(await root.evaluate(node => getComputedStyle(node).colorScheme), scheme);
       assert.equal(await background(), previewBackground);
     }
+    assert.equal(await choices.getByRole('switch').isChecked(), false);
     assert.equal(await background(), defaultBackground);
+    await page.getByRole('link', { name: '今日', exact: true }).click();
+    await page.getByRole('heading', { name: '今日概览' }).waitFor();
+  });
+  await t.test('offline appearance stays member-scoped, persists across reload, syncs on reconnect, and isolates demo', async () => {
+    const ownerSession = await (await page.request.get(`${origin}/api/auth/session`)).json();
+    const ownerId = ownerSession.member.id;
+    const ownerKey = `ai_life_appearance:${ownerId}`;
+    const ownerPendingKey = `${ownerKey}:pending`;
+    const publicKey = 'ai_life_appearance';
+    const demoPreset = JSON.stringify({ lightTheme: 'warm', followSystem: true, darkLocked: false });
+    const readStorage = (key) => page.evaluate((k) => localStorage.getItem(k), key);
+    const root = page.locator('html');
+    const openAppearance = async () => {
+      await page.getByRole('link', { name: '我的', exact: true }).click();
+      await page.getByRole('button', { name: '外观', exact: true }).click();
+      await page.getByRole('region', { name: '外观主题' }).waitFor();
+    };
+
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [publicKey, demoPreset]);
+    await openAppearance();
+    const choices = page.getByRole('region', { name: '外观主题' });
+
+    // 1. Offline change for owner while appearance endpoint is unreachable
+    const abortAppearance = (route) => route.abort('failed');
+    const abortSession = (route) => route.abort('failed');
+    await page.route('**/api/settings/appearance', abortAppearance);
+    await choices.getByRole('button', { name: /暗夜微光/ }).click();
+    assert.equal(await root.getAttribute('data-theme'), 'obsidian');
+    assert.equal(await choices.getByRole('switch').isChecked(), false);
+    assert.equal(await readStorage(ownerPendingKey), '1');
+    assert.deepEqual(JSON.parse(await readStorage(ownerKey)), { lightTheme: 'apple', followSystem: false, darkLocked: true });
+    assert.equal(await readStorage(publicKey), demoPreset);
+
+    // 2. Reload while fully offline (enters offlineAccount mode; check first paint & theme-color)
+    await page.route('**/api/auth/session', abortSession);
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const r = document.documentElement;
+        window.__firstPaint = {
+          theme: r.dataset.theme,
+          dark: r.classList.contains('dark'),
+          computedBg: getComputedStyle(r).backgroundColor,
+          meta: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        };
+      });
+    });
+    await page.reload();
+    await page.getByRole('button', { name: '退出登录' }).waitFor();
+    const offlineFirstPaint = await page.evaluate(() => window.__firstPaint);
+    assert.equal(offlineFirstPaint.theme, 'obsidian');
+    assert.equal(offlineFirstPaint.dark, true);
+    assert.equal(offlineFirstPaint.computedBg, 'rgb(17, 18, 21)');
+    assert.equal(offlineFirstPaint.meta, '#111215');
+    assert.equal(await root.getAttribute('data-theme'), 'obsidian');
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#111215');
+    assert.equal(await readStorage(ownerPendingKey), '1');
+    assert.equal(await readStorage(publicKey), demoPreset);
+
+    // 3. Same member reconnects -> pending change uploads and clears pending flag
+    await page.unroute('**/api/auth/session', abortSession);
+    await page.unroute('**/api/settings/appearance', abortAppearance);
+    const [uploadRes] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/settings/appearance') && r.request().method() === 'PUT'),
+      page.reload(),
+    ]);
+    assert.equal(uploadRes.status(), 200);
+    assert.equal(await readStorage(ownerPendingKey), '');
+    await openAppearance();
+    assert.equal(await root.getAttribute('data-theme'), 'obsidian');
+    assert.equal(await choices.getByRole('switch').isChecked(), false);
+
+    // 4. Create a second pending change for owner, switch to member B, verify full isolation
+    const createMemberB = await page.request.post(`${origin}/api/auth/members`, {
+      data: { username: 'browser-member-b', name: '成员B', password: 'test-password' },
+    });
+    assert.ok(createMemberB.ok(), `create member B failed: ${createMemberB.status()}`);
+    await page.route('**/api/settings/appearance', abortAppearance);
+    await choices.getByRole('button', { name: /森林自然/ }).click();
+    assert.equal(await root.getAttribute('data-theme'), 'forest');
+    assert.equal(await readStorage(ownerPendingKey), '1');
+    assert.equal(await readStorage(publicKey), demoPreset);
+    await page.unroute('**/api/settings/appearance', abortAppearance);
+
+    await page.getByRole('button', { name: /账号菜单/ }).first().click();
+    await page.getByRole('button', { name: '退出登录' }).click();
+    await page.getByLabel('用户名').waitFor();
+    await page.getByLabel('用户名').fill('browser-member-b');
+    await page.getByLabel('密码', { exact: true }).fill('test-password');
+    await page.getByRole('button', { name: '登录' }).click();
+    await page.getByRole('link', { name: '今日', exact: true }).waitFor();
+    assert.equal(await root.getAttribute('data-theme'), 'apple');
+    assert.equal(await readStorage(ownerPendingKey), '1');
+    assert.equal(await readStorage(publicKey), demoPreset);
+
+    // 5. Log back in as owner -> owner's pending forest uploads and clears pending flag
+    await page.getByRole('button', { name: /账号菜单/ }).first().click();
+    await page.getByRole('button', { name: '退出登录' }).click();
+    await page.getByLabel('用户名').waitFor();
+    await page.getByLabel('用户名').fill('browser-owner');
+    await page.getByLabel('密码', { exact: true }).fill('test-password');
+    const [ownerUpload] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/settings/appearance') && r.request().method() === 'PUT'),
+      page.getByRole('button', { name: '登录' }).click(),
+    ]);
+    assert.equal(ownerUpload.status(), 200);
+    await page.getByRole('link', { name: '今日', exact: true }).waitFor();
+    assert.equal(await root.getAttribute('data-theme'), 'forest');
+    assert.equal(await readStorage(ownerPendingKey), '');
+    assert.equal(await readStorage(publicKey), demoPreset);
+
+    // Restore owner default appearance for subsequent tests
+    await openAppearance();
+    await choices.getByRole('switch').click();
+    await choices.getByRole('button', { name: /苹果通透/ }).click();
+    assert.equal(await choices.getByRole('switch').isChecked(), true);
+
+    // 6. Same-origin demo first-frame isolation: member A active key is dark, public key is warm (light)
+    const darkMemberPreset = JSON.stringify({ lightTheme: 'apple', followSystem: false, darkLocked: true });
+    const demoViewport = page.viewportSize() ?? { width: 375, height: 812 };
+    const matchHint = 'b'.repeat(64);
+    const { createServer } = await import('vite');
+    const previousMode = process.env.VITE_AI_LIFE_MODE;
+    process.env.VITE_AI_LIFE_MODE = 'demo';
+    const demo = await createServer({
+      root: new URL('../', import.meta.url).pathname, cacheDir: join(dir, 'demo-vite'),
+      server: { port: (await testPorts()).webPort, hmr: false },
+    }).finally(() => {
+      if (previousMode === undefined) delete process.env.VITE_AI_LIFE_MODE;
+      else process.env.VITE_AI_LIFE_MODE = previousMode;
+    });
+    const demoPage = await browser.newPage({ viewport: demoViewport, timezoneId: 'Asia/Shanghai', colorScheme: 'light' });
+    try {
+      await demo.listen();
+      // Serve Vite's demo modules at the personal origin. Hold React startup until both checks finish.
+      await demoPage.context().addCookies([{ name: 'ailife-context', value: matchHint, url: origin }]);
+      await demoPage.addInitScript(([memberId, hint, key, value, pub, preset]) => {
+        localStorage.setItem('ai-life-active-account', JSON.stringify({ memberId, hint }));
+        localStorage.setItem('ai_life_appearance_active', key);
+        localStorage.setItem(key, value);
+        localStorage.setItem(pub, preset);
+      }, [ownerId, matchHint, ownerKey, darkMemberPreset, publicKey, demoPreset]);
+      const sessions = [];
+      await demoPage.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/api/auth/session') sessions.push(url.pathname);
+        if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort();
+        const response = await route.fetch({ url: new URL(url.pathname + url.search, demo.resolvedUrls.local[0]).href });
+        if (!route.request().isNavigationRequest()) return route.fulfill({ response });
+        const body = (await response.text()).replace(/<script type="module" src="\/src\/main.tsx[^"]*"><\/script>/, '');
+        await route.fulfill({ response, body });
+      });
+      await demoPage.goto(origin);
+      const result = await demoPage.evaluate(async () => {
+        const root = document.documentElement;
+        const read = () => [root.dataset.theme, root.classList.contains('dark'), getComputedStyle(root).backgroundColor,
+          document.querySelector('meta[name="theme-color"]').content];
+        const head = read();
+        await import('/src/index.css');
+        const { demoMode, readSessionHint } = await import('/src/api/snapshot.ts');
+        const account = JSON.parse(localStorage.getItem('ai-life-active-account'));
+        const active = localStorage.getItem('ai_life_appearance_active');
+        const matched = account.hint === readSessionHint() && active === 'ai_life_appearance:' + account.memberId;
+        const dark = JSON.parse(localStorage.getItem(active)).darkLocked;
+        const { restoreTheme } = await import('/src/theme.ts');
+        root.dataset.theme = 'apple';
+        restoreTheme();
+        return { demoMode, matched, dark, head, restored: read() };
+      });
+      const warm = ['warm', false, 'rgb(246, 242, 234)', '#F6F2EA'];
+      assert.deepEqual(result, { demoMode: true, matched: true, dark: true, head: warm, restored: warm });
+      assert.deepEqual(sessions, []);
+      console.log('demo pre-session', JSON.stringify(result), 'session requests', sessions.length);
+    } finally {
+      await demoPage.close();
+      await demo.close();
+    }
+
+    // 7. Matching account + cookie in personal mode keeps dark member first-paint (no flash)
+    const memberCtx = await browser.newContext({ viewport: demoViewport, timezoneId: 'Asia/Shanghai' });
+    await memberCtx.addCookies([{ name: 'ailife-context', value: matchHint, url: origin, sameSite: 'Lax' }]);
+    const memberPage = await memberCtx.newPage();
+    await memberPage.route('https://fonts.googleapis.com/**', (route) => route.abort());
+    await memberPage.addInitScript(([mId, mKey, mVal, pubKey, pubVal, h]) => {
+      localStorage.setItem('ai-life-active-account', JSON.stringify({ memberId: mId, hint: h }));
+      localStorage.setItem(mKey, mVal);
+      localStorage.setItem(pubKey, pubVal);
+      document.addEventListener('DOMContentLoaded', () => {
+        const r = document.documentElement;
+        window.__memberFirstPaint = {
+          theme: r.dataset.theme,
+          dark: r.classList.contains('dark'),
+          computedBg: getComputedStyle(r).backgroundColor,
+          meta: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        };
+      });
+    }, [ownerId, ownerKey, darkMemberPreset, publicKey, demoPreset, matchHint]);
+    await memberPage.route('**/api/auth/session', (route) => route.abort('failed'));
+    await memberPage.goto(origin);
+    const memberFirstPaint = await memberPage.evaluate(() => window.__memberFirstPaint);
+    assert.equal(memberFirstPaint.theme, 'obsidian');
+    assert.equal(memberFirstPaint.dark, true);
+    assert.equal(memberFirstPaint.computedBg, 'rgb(17, 18, 21)');
+    assert.equal(memberFirstPaint.meta, '#111215');
+    await memberCtx.close();
+
     await page.getByRole('link', { name: '今日', exact: true }).click();
     await page.getByRole('heading', { name: '今日概览' }).waitFor();
   });

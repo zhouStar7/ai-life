@@ -3,16 +3,48 @@
 @import "tailwindcss/utilities.css" layer(utilities) prefix(tw) source(none);
 @source "./*.tsx";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-status-success: var(--status-success);
+  --color-status-success-soft: var(--status-success-soft);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-soft: var(--status-warning-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-ring: var(--ring);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-foreground: var(--accent-soft-foreground);
+  --font-display: var(--font-display);
+  --shadow-card: var(--shadow-card);
+  --shadow-popover: var(--shadow-popover);
   --color-page: var(--bg-page);
   --color-main: var(--text-main);
   --color-card: var(--bg-card);
-  --color-input: var(--bg-input);
+  --color-input: var(--input);
   --color-subtle: var(--border-subtle);
   --color-focus: var(--border-focus);
   --color-primary: var(--primary);
   --color-on-primary: var(--on-primary);
-  --color-muted: var(--text-muted);
+  --color-muted: var(--muted);
   --radius-box: var(--radius-box);
   --radius-control: var(--control-radius, 10px);
   --font-main: var(--font-main);
@@ -26,7 +58,7 @@
   padding: 10px;
   font: 14px var(--font-main);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 10px 32px #0002;
+  box-shadow: var(--shadow-popover);
 }
 .life-popover, .life-popover * { box-sizing: border-box; }
 .life-popover button {
