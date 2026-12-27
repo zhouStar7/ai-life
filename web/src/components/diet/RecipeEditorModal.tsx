@@ -1,3 +1,4 @@
+import { Select } from '../ui/select';
 import { useState } from 'react';
 import { useStore } from '../../store';
 import { dietPhotoFromFile } from '../../dietPhotos';
@@ -89,9 +90,8 @@ export function RecipeEditorModal({
             <input autoFocus required value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：番茄炒蛋" />
           </Field>
           <Field label="适合餐次">
-            <select value={slot} onChange={(e) => setSlot(e.target.value as MealSlot)}>
-              {MEAL_SLOTS.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <Select label="适合餐次" value={slot} onValueChange={value => setSlot(value as MealSlot)}
+              options={MEAL_SLOTS.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="基准份数">
             <input type="number" min={0.5} step={0.5} value={servings} onChange={(e) => setServings(Number(e.target.value))} />

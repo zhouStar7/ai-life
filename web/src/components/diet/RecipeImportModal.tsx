@@ -1,3 +1,4 @@
+import { Select } from '../ui/select';
 import { errorDetail } from '../../api/client';
 import { estimateIngredients } from '../../../../shared/recipeNutrition';
 import { useState } from 'react';
@@ -194,9 +195,8 @@ export function RecipeImportModal({ onClose }: { onClose: () => void }) {
                 <input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="请输入菜名" />
               </Field>
               <Field label="餐次">
-                <select value={draft.slot} onChange={(e) => setDraft({ ...draft, slot: e.target.value as MealSlot })}>
-                  {MEAL_SLOTS.map((s) => <option key={s}>{s}</option>)}
-                </select>
+                <Select label="餐次" value={draft.slot} onValueChange={value => setDraft({ ...draft, slot: value as MealSlot })}
+                  options={MEAL_SLOTS.map(value => ({ value, label: value }))} />
               </Field>
               <Field label="基准份数">
                 <input type="number" min={0.5} step={0.5} value={draft.servings} onChange={(e) => setDraft({ ...draft, servings: Number(e.target.value) })} />

@@ -1,3 +1,5 @@
+import { Select } from '../ui/select';
+import { DatePicker } from '../ui/date-picker';
 import { useMemo, useState } from 'react';
 import {
   addLocalDays,
@@ -178,20 +180,19 @@ export function PantryPanel({
               />
             </Field>
             <Field label="存放区">
-              <select value={storage} onChange={(e) => setStorage(e.target.value as PantryStorage)}>
-                {PANTRY_STORAGES.map((s) => <option key={s}>{s}</option>)}
-              </select>
+              <Select label="存放区" value={storage} onValueChange={value => setStorage(value as PantryStorage)}
+                options={PANTRY_STORAGES.map(value => ({ value, label: value }))} />
             </Field>
             <Field label="分类">
-              <select value={category} onChange={(e) => setCategory(e.target.value as PantryCategory)}>
-                {PANTRY_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-              </select>
+              <Select label="分类" value={category} onValueChange={value => setCategory(value as PantryCategory)}
+                options={PANTRY_CATEGORIES.map(value => ({ value, label: value }))} />
             </Field>
             <Field label="记量方式">
-              <select value={trackingMode} onChange={(e) => setTrackingMode(e.target.value as PantryTrackingMode)}>
-                <option value="quantity">生鲜/主料（按数量）</option>
-                <option value="status">调料/粮油（按状态）</option>
-              </select>
+              <Select label="记量方式" value={trackingMode} onValueChange={value => setTrackingMode(value as PantryTrackingMode)}
+                options={[
+                  { value: 'quantity', label: '生鲜/主料（按数量）' },
+                  { value: 'status', label: '调料/粮油（按状态）' },
+                ]} />
             </Field>
             {trackingMode === 'quantity' ? (
               <>
@@ -204,15 +205,16 @@ export function PantryPanel({
               </>
             ) : (
               <Field label="当前余量状态" wide>
-                <select value={stockStatus} onChange={(e) => setStockStatus(e.target.value as PantryStockStatus)}>
-                  <option value="plenty">充足</option>
-                  <option value="low">偏少</option>
-                  <option value="out">缺货</option>
-                </select>
+                <Select label="当前余量状态" value={stockStatus} onValueChange={value => setStockStatus(value as PantryStockStatus)}
+                  options={[
+                    { value: 'plenty', label: '充足' },
+                    { value: 'low', label: '偏少' },
+                    { value: 'out', label: '缺货' },
+                  ]} />
               </Field>
             )}
             <Field label="保质期（可选）">
-              <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+              <DatePicker label="保质期（可选）" value={expiresAt} onValueChange={setExpiresAt} />
             </Field>
             <Field label="提前提醒天数">
               <input type="number" min={0} max={60} value={remindDaysBefore} onChange={(e) => setRemindDaysBefore(Number(e.target.value) || 0)} />
@@ -386,20 +388,19 @@ function PantryEditModal({ item, today, onClose }: { item: PantryItem; today: st
         <div className="form-grid">
           <Field label="名称"><input required value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <Field label="存放区">
-            <select value={storage} onChange={(e) => setStorage(e.target.value as PantryStorage)}>
-              {PANTRY_STORAGES.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <Select label="存放区" value={storage} onValueChange={value => setStorage(value as PantryStorage)}
+              options={PANTRY_STORAGES.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="分类">
-            <select value={category} onChange={(e) => setCategory(e.target.value as PantryCategory)}>
-              {PANTRY_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-            </select>
+            <Select label="分类" value={category} onValueChange={value => setCategory(value as PantryCategory)}
+              options={PANTRY_CATEGORIES.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="记量方式">
-            <select value={trackingMode} onChange={(e) => setTrackingMode(e.target.value as PantryTrackingMode)}>
-              <option value="quantity">按数量</option>
-              <option value="status">按状态</option>
-            </select>
+            <Select label="记量方式" value={trackingMode} onValueChange={value => setTrackingMode(value as PantryTrackingMode)}
+              options={[
+                { value: 'quantity', label: '按数量' },
+                { value: 'status', label: '按状态' },
+              ]} />
           </Field>
           {trackingMode === 'quantity' ? (
             <>
@@ -408,15 +409,16 @@ function PantryEditModal({ item, today, onClose }: { item: PantryItem; today: st
             </>
           ) : (
             <Field label="状态" wide>
-              <select value={stockStatus} onChange={(e) => setStockStatus(e.target.value as PantryStockStatus)}>
-                <option value="plenty">充足</option>
-                <option value="low">偏少</option>
-                <option value="out">缺货</option>
-              </select>
+              <Select label="状态" value={stockStatus} onValueChange={value => setStockStatus(value as PantryStockStatus)}
+                options={[
+                  { value: 'plenty', label: '充足' },
+                  { value: 'low', label: '偏少' },
+                  { value: 'out', label: '缺货' },
+                ]} />
             </Field>
           )}
           <Field label="保质期">
-            <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+            <DatePicker label="保质期" value={expiresAt} onValueChange={setExpiresAt} />
           </Field>
           <Field label="提前提醒天数">
             <input type="number" min={0} max={60} value={remindDaysBefore} onChange={(e) => setRemindDaysBefore(Number(e.target.value) || 0)} />

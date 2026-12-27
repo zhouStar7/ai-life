@@ -1,3 +1,4 @@
+import { Select } from '../ui/select';
 import { useEffect, useState } from 'react';
 import { shortages } from './shortages';
 import { api } from '../../api/client';
@@ -45,9 +46,9 @@ export function Discovery({today,date}:{today:boolean;date:string}) {
       </div>
       <input type="search" placeholder="搜索菜名或食材，用空格组合食材" aria-label="搜索内置食谱" value={params.q||''} onChange={e=>update('q',e.target.value)}/>
       <div className="catalog-filters">
-        {Object.entries(filters).map(([key,values])=><select key={key} value={params[key]||''} aria-label={values[0]} onChange={e=>update(key,e.target.value)}>
-          {values.map((v,i)=><option key={v} value={i?v:''}>{v}</option>)}
-        </select>)}
+        {Object.entries(filters).map(([key,values])=><Select key={key} label={values[0]} value={params[key] || 'all'}
+          onValueChange={value => update(key, value === 'all' ? '' : value)}
+          options={values.map((label, i) => ({ value: i ? label : 'all', label }))} />)}
         <button className="btn-text small" onClick={()=>setParams({})}>清空筛选</button>
       </div>
       {today&&<small>{store.pantryItems.length?'按临期食材、库存匹配度排序，过期食材不计入。':'先在「家中食材」添加库存，便可优先推荐临期食材。'}</small>}

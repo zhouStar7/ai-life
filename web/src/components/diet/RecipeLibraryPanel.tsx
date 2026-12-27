@@ -1,3 +1,5 @@
+import { Select } from '../ui/select';
+import { DatePicker } from '../ui/date-picker';
 import { Discovery } from './Discovery';
 import { useMemo, useState } from 'react';
 import { shortages } from './shortages';
@@ -169,17 +171,13 @@ export function RecipeLibraryPanel({
                   命中家中食材 ({makeableCount})
                 </button>
               )}
-              <select
-                aria-label="餐谱排序"
-                className="select recipe-sort-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as RecipeSort)}
-              >
-                <option value="default">默认排序</option>
-                <option value="kcal_asc">热量从低到高</option>
-                <option value="protein_desc">蛋白从高到低</option>
-                <option value="time_asc">耗时最短</option>
-              </select>
+              <Select label="餐谱排序" value={sortBy} onValueChange={value => setSortBy(value as RecipeSort)}
+                options={[
+                  { value: 'default', label: '默认排序' },
+                  { value: 'kcal_asc', label: '热量从低到高' },
+                  { value: 'protein_desc', label: '蛋白从高到低' },
+                  { value: 'time_asc', label: '耗时最短' },
+                ]} />
             </div>
           </div>
         </div>
@@ -395,12 +393,11 @@ function QuickPlanRecipeModal({ recipe, defaultDate, onClose }: { recipe: Recipe
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="form-grid">
           <Field label="安排日期">
-            <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+            <DatePicker label="安排日期" required value={date} onValueChange={setDate} />
           </Field>
           <Field label="餐次">
-            <select value={slot} onChange={(e) => setSlot(e.target.value as MealSlot)}>
-              {MEAL_SLOTS.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <Select label="餐次" value={slot} onValueChange={value => setSlot(value as MealSlot)}
+              options={MEAL_SLOTS.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="计划做几份">
             <input type="number" min={0.5} step={0.5} value={plannedServings} onChange={(e) => setPlannedServings(Number(e.target.value))} />

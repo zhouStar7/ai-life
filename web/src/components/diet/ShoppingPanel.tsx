@@ -1,3 +1,5 @@
+import { Select } from '../ui/select';
+import { DatePicker } from '../ui/date-picker';
 import { useMemo, useState } from 'react';
 import { addLocalDays, PANTRY_EXPIRY_PRESETS, PANTRY_STORAGES } from '../../../../shared/diet';
 import { useStore } from '../../store';
@@ -75,13 +77,13 @@ export function ShoppingPanel({
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          <label className="field">
             开始日期
-            <input className="select" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <DatePicker label="开始日期" value={from} onValueChange={setFrom} />
           </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          <label className="field">
             结束日期
-            <input className="select" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <DatePicker label="结束日期" value={to} onValueChange={setTo} />
           </label>
           <button
             type="button"
@@ -345,9 +347,8 @@ function RestockModal({ items, today, onClose }: { items: ShoppingItem[]; today:
               </div>
               <div className="form-grid">
                 <Field label="存放区">
-                  <select value={row.storage} onChange={(e) => patchRow(idx, { storage: e.target.value as PantryStorage })}>
-                    {PANTRY_STORAGES.map((s) => <option key={s}>{s}</option>)}
-                  </select>
+                  <Select label="存放区" value={row.storage} onValueChange={value => patchRow(idx, { storage: value as PantryStorage })}
+                    options={PANTRY_STORAGES.map(value => ({ value, label: value }))} />
                 </Field>
                 <Field label="数量">
                   <input
@@ -367,7 +368,7 @@ function RestockModal({ items, today, onClose }: { items: ShoppingItem[]; today:
                   />
                 </Field>
                 <Field label="保质期">
-                  <input type="date" value={row.expiresAt} onChange={(e) => patchRow(idx, { expiresAt: e.target.value })} />
+                  <DatePicker label="保质期" value={row.expiresAt} onValueChange={value => patchRow(idx, { expiresAt: value })} />
                 </Field>
               </div>
             </div>
