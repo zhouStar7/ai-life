@@ -75,6 +75,10 @@ model Arrangement {
 }
 
 model MemberState {
+  themeLight        String  @default("apple")
+  themeFollowSystem Boolean @default(true)
+  themeDarkLocked   Boolean @default(false)
+  themeConfigured   Boolean @default(false)
   moduleMask      Int     @default(31)
   memberId        String  @id
   suggestionIndex Int     @default(0)

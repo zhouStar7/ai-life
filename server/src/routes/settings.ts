@@ -1,3 +1,4 @@
+import { validAppearance } from '../../../shared/theme.js';
 import type { PrismaClient, Profile } from '@prisma/client';
 import type { Hono } from 'hono';
 import { DEFAULT_HA_BASE } from '../adapters/home-assistant.js';
@@ -49,6 +50,29 @@ function validCity(city: unknown): city is string {
 }
 
 export function registerSettings(app: Hono, db: PrismaClient, bridge?: HomeBridge) {
+  app.get('/api/settings/appearance', async (c) => {
+    const state = await db.memberState.findUniqueOrThrow({ where: { memberId: currentMemberId() } });
+    return c.json({
+      configured: state.themeConfigured,
+      lightTheme: state.themeLight,
+      followSystem: state.themeFollowSystem,
+      darkLocked: state.themeDarkLocked,
+    });
+  });
+
+  app.put('/api/settings/appearance', async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!validAppearance(body)) return c.json({ error: 'invalid' }, 400);
+    await db.memberState.update({
+      where: { memberId: currentMemberId() },
+      data: {
+        themeLight: body.lightTheme, themeFollowSystem: body.followSystem,
+        themeDarkLocked: body.darkLocked, themeConfigured: true,
+      },
+    });
+    return c.json(body);
+  });
+
   app.put('/api/notices', async (c) => {
     const body = await c.req.json();
     const where = { memberId: currentMemberId() };

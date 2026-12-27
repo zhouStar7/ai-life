@@ -496,8 +496,7 @@ export function Scene3DView({
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const isDark = document.documentElement.getAttribute('data-theme') === 'chinese-zen'
-      || document.documentElement.getAttribute('data-theme') === 'slate-teal';
+    const isDark = document.documentElement.classList.contains('dark');
     scene.background = new THREE.Color(isDark ? '#111614' : '#f1efe7');
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);

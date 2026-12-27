@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { connectAppearance } from './theme';
 import { ModuleProvider } from './ModuleProvider';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
@@ -19,6 +21,11 @@ function ConnectedApp() {
 
 function AccountApp() {
   const { session, offlineAccount, checking, refresh } = useAuth();
+  const memberId = offlineAccount ? offlineAccount.memberId : session?.demo ? '' : session?.member?.id;
+  const offline = Boolean(offlineAccount);
+  useEffect(() => {
+    if (!checking && memberId !== undefined) return connectAppearance(memberId, offline);
+  }, [checking, memberId, offline]);
   if (checking) return <main className="loading-screen" role="status">正在连接本地服务…</main>;
   if (offlineAccount) return <StoreProvider key={`offline:${offlineAccount.hint}`} cacheMemberId={offlineAccount.memberId} cacheSession={offlineAccount.hint} reconnectSession={refresh}>
     <ConnectedApp />

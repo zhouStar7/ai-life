@@ -12,15 +12,6 @@
   --rail-accent: var(--primary);
 }
 
-:root[data-theme="chinese-ink"] .app {
-  --rail-text: #9cb8b8;
-  --rail-hover: #12383d;
-  --rail-active: #104047;
-  --rail-active-text: #f3fbfa;
-  --rail-line: #25454a;
-  --rail-accent: #28b1b5;
-}
-
 .side {
   width: 80px;
   flex: none;
