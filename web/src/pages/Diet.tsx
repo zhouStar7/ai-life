@@ -152,7 +152,7 @@ export function DietPage() {
   }
 
   return (
-    <>
+    <div className="diet-page">
       <input
         ref={cameraInputRef}
         type="file"
@@ -176,9 +176,9 @@ export function DietPage() {
       />
 
       <header className="page-head">
-        <h1 className="display" style={{ fontSize: 32 }}>饮食</h1>
+        <h1 className="display">饮食</h1>
         <div className="chips">
-          <label>记录日期 <input className="select" type="date" value={selectedDate} onChange={(event) => selectDate(event.target.value)} /></label>
+          <label className="field">记录日期 <DatePicker label="记录日期" value={selectedDate} onValueChange={selectDate} /></label>
           {selectedDate !== today && <button type="button" className="btn-text" onClick={() => selectDate(today)}>回到今天</button>}
           <button type="button" className="btn" data-testid="photo-meal-btn" disabled={photoBusy} onClick={() => galleryInputRef.current?.click()}>
             {photoBusy ? '处理照片…' : '拍照记一餐'}
@@ -334,7 +334,7 @@ export function DietPage() {
           </section>
 
           <aside className="stack">
-            <article className="card">
+            <article className="card diet-metrics">
               <h2>{dayLabel}目标</h2>
               {store.targets.kcal <= 0 ? (
                 <Empty title="还没设营养目标" desc="先定一个每日热量，进度才有对照。" action={<button type="button" className="btn" onClick={() => setTargetOpen(true)}>设置目标</button>} />
@@ -473,7 +473,7 @@ export function DietPage() {
         />
       ) : null}
       {targetOpen ? <TargetModal onClose={() => setTargetOpen(false)} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -563,9 +563,8 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
           </Field>
           <Field label="吃了什么" wide><input autoFocus required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
           <Field label="份量" wide>
-            <select value={portions} onChange={(event) => setPortions(Number(event.target.value))}>
-              {[0.25, 0.5, 0.75, 1, 1.5, 2, 3].map((size) => <option key={size} value={size}>{size} 份</option>)}
-            </select>
+            <Select label="份量" value={String(portions)} onValueChange={value => setPortions(Number(value))}
+              options={[0.25, 0.5, 0.75, 1, 1.5, 2, 3].map(n => ({ value: String(n), label: `${n} 份` }))} />
           </Field>
           <Field label="热量"><input type="number" min={0} value={nutrition.kcal} onChange={(event) => setDraft({ ...draft, kcal: Number(event.target.value) / portions })} /></Field>
           <Field label="蛋白质"><input type="number" min={0} value={nutrition.protein} onChange={(event) => setDraft({ ...draft, protein: Number(event.target.value) / portions })} /></Field>
@@ -584,9 +583,8 @@ function MealModal({ initial, selectedDate, shortcutDraftId, hint, onSaved, onCl
                   <input type="number" min="0.01" step="0.01" value={expAmount} onChange={(e) => setExpAmount(e.target.value)} placeholder="如 28.5" />
                 </Field>
                 <Field label="餐饮分类">
-                  <select value={expSubCategory} onChange={(e) => setExpSubCategory(e.target.value)}>
-                    {FOOD_SUBCATEGORIES.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
-                  </select>
+                  <Select label="餐饮分类" value={expSubCategory} onValueChange={setExpSubCategory}
+                    options={FOOD_SUBCATEGORIES.map(value => ({ value, label: value }))} />
                 </Field>
                 <Field label="商户（默认用菜名）" wide>
                   <input value={expMerchant} onChange={(e) => setExpMerchant(e.target.value)} placeholder={draft.name || '如：美团 / 楼下餐馆'} />
@@ -692,7 +690,7 @@ function GroceryExpenseModal({ items, today, onClose }: { items: ShoppingItem[];
               <input autoFocus required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="如 86.5" />
             </Field>
             <Field label="日期">
-              <input required type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <DatePicker label="日期" required value={date} onValueChange={setDate} />
             </Field>
             <Field label="商户 / 菜场 / 平台" wide>
               <input required value={merchant} onChange={(e) => setMerchant(e.target.value)} placeholder="如：盒马 / 叮咚买菜 / 菜市场" />

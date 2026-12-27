@@ -1,3 +1,4 @@
+import { Select } from '../ui/select';
 import { useEffect, useState } from 'react';
 import { round2 } from '../../../../shared/diet';
 import type { Recipe } from '../../types';
@@ -40,9 +41,10 @@ export function Cooking({recipe,date,onClose}:{recipe:Recipe;date:string;onClose
   return <Modal title={recipe.name} onClose={onClose}>
     <div className="cook-view stack">
       <div className="diet-section-head">
-        <label>用餐人数 <select value={people} onChange={e=>setPeople(Number(e.target.value))}>
-          {[1,2,3,4,5,6].map(n=><option value={n} key={n}>{n} 人</option>)}
-        </select></label>
+        <label className="field">用餐人数
+          <Select label="用餐人数" value={String(people)} onValueChange={value => setPeople(Number(value))}
+            options={[1, 2, 3, 4, 5, 6].map(n => ({ value: String(n), label: `${n} 人` }))} />
+        </label>
         <small>{awake?'屏幕常亮中':'未启用常亮，请留意锁屏'}</small>
       </div>
       <details open><summary>本次用量 · {people} 人</summary>

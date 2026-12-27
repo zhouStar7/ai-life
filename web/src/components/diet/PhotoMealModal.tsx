@@ -1,3 +1,5 @@
+import { Select } from '../ui/select';
+import { DatePicker } from '../ui/date-picker';
 import { useModules } from '../../modules';
 import { useEffect, useMemo, useState } from 'react';
 import { FOOD_SUBCATEGORIES } from '../../../../shared/diet';
@@ -213,12 +215,11 @@ export function PhotoMealModal({
             />
           </Field>
           <Field label="餐次">
-            <select value={slot} onChange={(event) => setSlot(event.target.value as MealSlot)}>
-              {MEAL_SLOTS.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <Select label="餐次" value={slot} onValueChange={value => setSlot(value as MealSlot)}
+              options={MEAL_SLOTS.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="日期">
-            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+            <DatePicker label="日期" value={date} onValueChange={setDate} />
           </Field>
           <Field label="时间">
             <input value={time} onChange={(event) => setTime(event.target.value)} />
@@ -305,9 +306,8 @@ export function PhotoMealModal({
                 <input type="number" min="0.01" step="0.01" placeholder="如 35.5" value={expAmount} onChange={(e) => setExpAmount(e.target.value)} />
               </Field>
               <Field label="餐饮分类">
-                <select value={expSubCategory} onChange={(e) => setExpSubCategory(e.target.value)}>
-                  {FOOD_SUBCATEGORIES.map((sub) => <option key={sub} value={sub}>{sub}</option>)}
-                </select>
+                <Select label="餐饮分类" value={expSubCategory} onValueChange={setExpSubCategory}
+                  options={FOOD_SUBCATEGORIES.map(value => ({ value, label: value }))} />
               </Field>
               <Field label="商户 / 店名（默认用菜名）" wide>
                 <input value={expMerchant} onChange={(e) => setExpMerchant(e.target.value)} placeholder={name || '例如：美团外卖 / 楼下小馆'} />

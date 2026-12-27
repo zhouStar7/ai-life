@@ -1,3 +1,5 @@
+import { Select } from '../ui/select';
+import { DatePicker } from '../ui/date-picker';
 import { useMemo, useState } from 'react';
 import { addLocalDays } from '../../../../shared/diet';
 import { useStore } from '../../store';
@@ -533,23 +535,21 @@ function AddMealPlanModal({ defaultDate, onClose }: { defaultDate: string; onClo
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="form-grid">
           <Field label="从餐谱库选择（可选）" wide>
-            <select value={recipeId} onChange={(e) => pickRecipe(e.target.value)}>
-              <option value="">不关联餐谱，手动填写</option>
-              {store.recipes.map((r) => (
-                <option key={r.id} value={r.id}>{r.name}（{r.slot} · 基准 {r.servings ?? 1} 份）</option>
-              ))}
-            </select>
+            <Select label="从餐谱库选择（可选）" value={recipeId || 'manual'} onValueChange={value => pickRecipe(value === 'manual' ? '' : value)}
+              options={[
+                { value: 'manual', label: '不关联餐谱，手动填写' },
+                ...store.recipes.map(r => ({ value: r.id, label: `${r.name}（${r.slot} · 基准 ${r.servings ?? 1} 份）` })),
+              ]} />
           </Field>
           <Field label="菜名" wide>
             <input required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：番茄牛腩面" />
           </Field>
           <Field label="日期">
-            <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+            <DatePicker label="日期" required value={date} onValueChange={setDate} />
           </Field>
           <Field label="餐次">
-            <select value={slot} onChange={(e) => setSlot(e.target.value as MealSlot)}>
-              {MEAL_SLOTS.map((s) => <option key={s}>{s}</option>)}
-            </select>
+            <Select label="餐次" value={slot} onValueChange={value => setSlot(value as MealSlot)}
+              options={MEAL_SLOTS.map(value => ({ value, label: value }))} />
           </Field>
           <Field label="打算做几份（用于买菜算量）">
             <input type="number" min={0.5} step={0.5} value={plannedServings} onChange={(e) => setPlannedServings(Number(e.target.value))} />
